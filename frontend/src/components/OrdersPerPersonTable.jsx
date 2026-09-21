@@ -18,6 +18,10 @@ export function OrdersPerPersonTable({
 }) {
   const { t, i18n } = useTranslation();
 
+  // Only shown when the session actually served more than one menu — keeps
+  // the common single-menu case visually identical to before.
+  const multiMenu = new Set(rows.map(r => r.menu_name)).size > 1;
+
   const sorted = sortRows(rows, sortKey, sortDir, {
     created_at:  row => new Date(row.created_at).getTime(),
     member_name: row => row.member_name,
@@ -25,6 +29,7 @@ export function OrdersPerPersonTable({
     pizza_name:  row => row.pizza_name,
     price:       row => row.price,
     received:    row => paidSet.has(row.order_id),
+    menu_name:   row => row.menu_name ?? '',
   });
 
   // Shared by both render branches below — print drops `client ip` but keeps the
@@ -50,6 +55,7 @@ export function OrdersPerPersonTable({
               {th(t('dashboard.colTime'), 'created_at')}
               {th(t('dashboard.colMember'), 'member_name')}
               {th(t('dashboard.colPlate'), 'pizza_name')}
+              {multiMenu && th(t('dashboard.colDelivery'), 'menu_name')}
               {th(t('dashboard.colPrice', { currency: currency ?? '' }), 'price', 'right')}
               {th(t('dashboard.colReceived'), 'received')}
             </tr>
@@ -66,6 +72,7 @@ export function OrdersPerPersonTable({
                     <span className="order-comment">{row.comment}</span>
                   )}
                 </td>
+                {multiMenu && <td className="text-soft text-sm">{row.menu_name}</td>}
                 <td className="td-mono" style={{ textAlign: 'right' }}>{row.price.toFixed(2)}</td>
                 <td style={{ textAlign: 'center' }}>{paidSet.has(row.order_id) ? '✓' : '—'}</td>
               </tr>
@@ -85,6 +92,7 @@ export function OrdersPerPersonTable({
             {th(t('dashboard.colMember'), 'member_name')}
             {th(t('dashboard.colClientIp'), 'client_ip')}
             {th(t('dashboard.colPlate'), 'pizza_name')}
+            {multiMenu && th(t('dashboard.colDelivery'), 'menu_name')}
             {th(t('dashboard.colPrice', { currency: currency ?? '' }), 'price', 'right')}
             {th(isClosed ? t('dashboard.colReceived') : t('dashboard.colAction'), 'received')}
           </tr>
@@ -104,6 +112,7 @@ export function OrdersPerPersonTable({
                     <span className="order-comment">{row.comment}</span>
                   )}
                 </td>
+                {multiMenu && <td className="text-soft text-sm">{row.menu_name}</td>}
                 <td className="td-mono" style={{ textAlign: 'right' }}>{row.price.toFixed(2)}</td>
                 <td>
                   <div className="row" style={{ gap: 10 }}>
@@ -144,6 +153,7 @@ const rowShape = PropTypes.shape({
   price:       PropTypes.number.isRequired,
   created_at:  PropTypes.string.isRequired,
   comment:     PropTypes.string,
+  menu_name:   PropTypes.string,
 });
 
 OrdersPerPersonTable.propTypes = {

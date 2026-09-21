@@ -30,7 +30,7 @@ Three roles:
 - **Authentication**: JWT tokens issued on login, required for admin/CPO routes
 - **Storage**: SQLite at `/app/data/cpo.db` (override with `DATABASE_PATH`).
   - `backend/storage.py` is the only persistence layer (SQLAlchemy Core); it accepts/returns the Pydantic models from `models.py`
-  - Tables in `backend/schema.py`: `admins`, `teams`, `cpos`, `team_invites`, `menus`, `pizzas`, `sessions`, `orders`; schema versioned via Alembic (`backend/migrations/`), upgraded at startup
+  - Tables in `backend/schema.py`: `admins`, `teams`, `cpos`, `team_invites`, `menus`, `pizzas`, `sessions`, `session_menus`, `orders`; schema versioned via Alembic (`backend/migrations/`), upgraded at startup
   - **`teams` owns the data, `cpos` is just a login**: `menus.team_id` and `sessions.team_id` reference `teams.id`; each `cpos` row carries a `team_id` FK, so several logins share one team's menus/sessions/orders
   - `cpos.language` and `admins.language` (both nullable text, migration `0007_language`) hold the account's UI language; `NULL` = follow the browser
   - Legacy JSON installs (`config.json` + `/app/data/{cpo_id}/*.json`) are imported once at startup by `backend/json_migration.py`, then archived
@@ -54,10 +54,10 @@ Three roles:
 
 ### Data Models
 See `spec/specification.md` §7 for full schemas. Key entities:
-- **Session**: Time-bound ordering window (start, end, optional 2-min grace period); references the menu it serves (`menu_id`, live — no snapshot)
-- **Order**: Single pizza for one member; multiple pizzas = multiple order rows
+- **Session**: Time-bound ordering window (start, end, optional 2-min grace period); references the menu(s) it serves via `session_menus` (a join table, live — no snapshot). A session serves exactly one menu unless the team's `allow_multiple_menus` setting is on, in which case it can serve several at once (one delivery service each)
+- **Order**: Single pizza for one member; multiple pizzas = multiple order rows. Snapshots `pizza_name`/`pizza_price` and, since multi-menu sessions, `menu_id`/`menu_name` — the menu the pizza was picked from, so per-menu history survives that menu being renamed or deleted later
 - **Member identity**: `orders.member_name` holds either a display name or an email address, depending on the owning team's `member_identifier` setting. Values are stripped in both modes; emails are validated (RFC 5322, no DNS lookup) and lower-cased before storage
-- **Team**: The unit that owns everything — `team_name`, the public `unique_link`, `currency`, `member_identifier`, `stats_reset_at`, plus all menus/sessions/orders. One or more CPO logins belong to it
+- **Team**: The unit that owns everything — `team_name`, the public `unique_link`, `currency`, `member_identifier`, `stats_reset_at`, `allow_multiple_menus`, plus all menus/sessions/orders. One or more CPO logins belong to it
 - **CPO login**: Credentials only (`username`, `email`, `password_hash`, `token_version`) plus a `team_id` and a personal `language` (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`). All logins on a team are equal peers
 - **Admin account**: `username`, `password_hash`, `token_version`, plus the same personal `language` (`null` = follow the browser)
 - **Team invite**: Single-use, 24h-expiry token (`config.TEAM_INVITE_EXPIRY_HOURS`) letting a new CPO self-register onto an existing team via the public `/join/{token}` page
@@ -191,14 +191,15 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 - `PATCH /api/admin/language` — set own UI language (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`; `null` clears it back to browser detection, 422 on any other value); returns the refreshed profile
 
 **CPO endpoints** (authenticated)
-- `GET /api/cpo/me` — Current CPO login joined with its team (`team_id`, `team_name`, `unique_link`, `currency`, `member_identifier`, `language`)
+- `GET /api/cpo/me` — Current CPO login joined with its team (`team_id`, `team_name`, `unique_link`, `currency`, `member_identifier`, `allow_multiple_menus`, `language`)
 - `GET /api/cpo/team-members` — teammates (own row flagged `is_self`); `DELETE /api/cpo/team-members/{id}` — remove one (409 on the team's last member); `POST /api/cpo/team-members/{id}/reset-password` — peer reset
 - `GET/POST /api/cpo/team-invites`, `DELETE /api/cpo/team-invites/{id}` — create/list/revoke invite links (list shows pending only: unused and unexpired)
 - `PATCH /api/cpo/team-name`, `PATCH /api/cpo/currency` — team settings
 - `PATCH /api/cpo/member-identifier` — what the public form asks members for (`"name" | "email"`; 422 on any other value)
+- `PATCH /api/cpo/allow-multiple-menus` — whether a session can serve more than one menu at once (bool); default off, preserves the single-menu flow for every team that never touches it
 - `PATCH /api/cpo/language` — this login's own UI language (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`; `null` = follow the browser, 422 on any other value); updates by `user_id`, not `team_id`, and returns the refreshed `CPOResponse`
 - `POST /api/cpo/change-password` — change own password
-- `POST /api/cpo/sessions` — Create session (optional `menu_id`; omitted → default menu; 422 when no menus exist)
+- `POST /api/cpo/sessions` — Create session (optional `menu_ids`; omitted → default menu; empty list → 422 `menu_ids_required`; more than one id → 422 `multiple_menus_not_allowed` unless the team's `allow_multiple_menus` is on; 422 `no_menus` when the team has no menus at all)
 - `GET /api/cpo/sessions/{session_id}/summary` — Fetch summary (both views)
 - `GET /api/cpo/sessions/{session_id}/summary/sse` — Stream updates via SSE
 - `GET/POST /api/cpo/menus`, `PATCH/DELETE /api/cpo/menus/{id}` — menu CRUD (DELETE → 409 if an active/upcoming session uses it; deleting the default promotes the oldest remaining)
@@ -209,7 +210,7 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 - `POST /api/cpo/stats/reset` — sets `stats_reset_at` to now (returns the refreshed stats); deletes no session/order data, only shifts the counting cutoff
 
 **Team endpoints** (no auth)
-- `GET /api/orders/{unique_link}` — Session status + available pizzas + `member_identifier`
+- `GET /api/orders/{unique_link}` — Session status + available pizzas (each tagged with its `menu_id`/`menu_name`) + every serving menu's `pizzeria_url` (`menus[]`) + `member_identifier`
 - `POST /api/orders/{unique_link}/submit` — Submit order (rate-limited 1 per IP per 5s). 400 when the identity is empty after stripping, over its per-mode length cap (100 names / 254 emails), or — in email mode — not a valid address
 
 **Join endpoints** (no auth)
@@ -232,6 +233,7 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 12. **Invite links, not emailed invitations**: the app sends no email, so joining is a shareable single-use link (24h expiry) redeemed on a public page. `mark_invite_used` only updates rows whose `used_at` is still NULL, making redemption race-safe
 13. **Error responses carry a code, and `detail` stays English**: failures return `{detail, code, params}` — `code` is a stable snake_case string from `backend/error_codes.py`'s `CODES` frozenset, `params` holds the interpolated values (`{"max": 100}`, `{"seconds": 5}`). The client translates `errors.<code>` with `params` and falls back to `detail`. `detail` is deliberately left as an English string rather than becoming a structured object: existing pytest assertions read `r.json()["detail"]`, API clients depend on it, and it is the only sensible fallback for a code the frontend does not know yet. `code`/`params` are purely additive; a plain `HTTPException` still produces FastAPI's default shape
 14. **Language is a per-login preference, not a team setting**: it lives on `cpos.language`/`admins.language` and is updated by `user_id` — contrast `member_identifier` and `currency`, which live on `teams` and are updated by `team_id`. Two CPOs on the same team can read the app in different languages; what the *team* asks members for is shared. On the public order page there is no account at all, so the choice lives only in the `cpo_lang` localStorage mirror
+15. **Multi-menu sessions: one join table, one code path, opt-in by default**: `sessions.menu_id` (a single FK) was replaced outright by `session_menus` (session_id, menu_id), used uniformly whether a session serves one menu or several — a single-menu session just gets one row, so there is no separate code path for the common case. The team-level `allow_multiple_menus` setting (default off) only gates how many ids `POST /cpo/sessions` will accept; it doesn't change how sessions are stored or read. `orders.menu_id`/`menu_name` are an order-time snapshot (no FK, like `pizza_name`/`pizza_price`) so per-menu stats and the pizzeria summary's per-menu split stay correct even after a menu is renamed or deleted — `session_menus` itself is only consulted for "which menus does this session currently offer" (submission-time validity, the "menu in use" 409 check, and per-menu `use_count`), never for historical aggregation
 
 ## Common Development Commands
 

@@ -64,6 +64,9 @@ class TeamRecord(BaseModel):
     stats_reset_at: datetime | None = None
     # Preselects the grace period stepper on the "new session" form.
     default_grace_period_minutes: int = 2
+    # Off by default: a session serves exactly one menu. On lets a CPO pick
+    # several menus/delivery services for one session.
+    allow_multiple_menus: bool = False
 
     @field_validator("member_identifier", mode="before")
     @classmethod
@@ -159,6 +162,11 @@ class Order(BaseModel):
     client_ip: str
     comment: str | None = None
     received: bool = False
+    # Order-time snapshot of the menu the pizza was picked from — see
+    # schema.py's orders table comment. None on rows written before this
+    # column existed.
+    menu_id: str | None = None
+    menu_name: str | None = None
 
 
 class SessionFile(BaseModel):
@@ -171,7 +179,10 @@ class SessionFile(BaseModel):
     grace_period_minutes: int = 2
     created_at: datetime
     closed_at: datetime | None = None   # set by force-close; overrides time-based status
-    menu_id: str | None = None          # None on legacy sessions or after menu deletion
+    # The menus this session serves, in the order they were picked. Empty only
+    # for a session whose every menu was later deleted (service falls back to
+    # the team's current default menu — see order_service._menus_for_session).
+    menu_ids: list[str] = Field(default_factory=list)
     orders: list[Order] = Field(default_factory=list)
 
 
@@ -257,6 +268,7 @@ class CPOResponse(BaseModel):
     currency: str
     member_identifier: Literal["name", "email"]
     default_grace_period_minutes: int
+    allow_multiple_menus: bool
     language: Language | None = None   # this login's own UI language; None = follow the browser
 
 
@@ -318,7 +330,11 @@ class CreateSessionRequest(BaseModel):
     start_time: str   # "HH:MM"
     end_time: str     # "HH:MM"
     grace_period_minutes: int = Field(default=2, ge=0)
-    menu_id: str | None = None   # omitted → the CPO's default menu
+    # Omitted (None) → the CPO's default menu. An explicit list must have at
+    # least one id; more than one is only accepted when the team's
+    # allow_multiple_menus setting is on (checked in cpo_service, not here —
+    # this model doesn't know the team).
+    menu_ids: list[str] | None = Field(default=None, max_length=20)
 
     @field_validator("start_time", "end_time")
     @classmethod
@@ -338,7 +354,7 @@ class SessionResponse(BaseModel):
     grace_period_minutes: int
     status: Literal["upcoming", "active", "closed"]
     created_at: datetime
-    menu_id: str | None = None
+    menu_ids: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -359,6 +375,15 @@ class PizzaResponse(BaseModel):
     id: str
     name: str
     price: float
+
+
+class OrderPizzaResponse(PizzaResponse):
+    """A pizza as shown on the public order page: tagged with the menu it
+    belongs to, so the client can group the picker by delivery service.
+    Kept separate from PizzaResponse (used by the CPO-side menu editor,
+    already scoped to one menu) rather than adding these fields there."""
+    menu_id: str
+    menu_name: str
 
 
 class MenuResponse(BaseModel):
@@ -428,6 +453,8 @@ class DistributionRow(BaseModel):
     created_at: datetime
     comment: str | None = None
     received: bool = False
+    # None only for orders placed before menu snapshots existed.
+    menu_name: str | None = None
 
 
 class CommentCount(BaseModel):
@@ -436,6 +463,8 @@ class CommentCount(BaseModel):
 
 
 class PizzeriaRow(BaseModel):
+    menu_id: str | None = None
+    menu_name: str | None = None
     pizza_name: str
     count: int
     total_price: float
@@ -535,16 +564,26 @@ class JoinTeamRequest(BaseModel):
 # API — team orders (no auth)
 # ---------------------------------------------------------------------------
 
+class MenuLinkResponse(BaseModel):
+    """One menu a session serves, as shown on the public order page — just
+    enough to label a group of pizzas and link to its online menu."""
+    id: str
+    name: str
+    pizzeria_url: str | None = None
+
+
 class SessionStatusResponse(BaseModel):
     session_id: str
     status: Literal["upcoming", "active", "closed"]
     team_name: str
-    pizzas: list[PizzaResponse]
+    pizzas: list[OrderPizzaResponse]
     message: str | None = None
     # Timing fields included so the client can render a countdown
     session_date: str | None = None   # "YYYY-MM-DD"
     end_time: str | None = None       # "HH:MM"
-    pizzeria_url: str | None = None
+    # Every menu the session serves (usually one). Replaces the old singular
+    # pizzeria_url field — each menu carries its own link now.
+    menus: list[MenuLinkResponse] = Field(default_factory=list)
     currency: str = "CHF"
     member_identifier: Literal["name", "email"] = "name"
 
@@ -563,6 +602,10 @@ class UpdateMemberIdentifierRequest(BaseModel):
 
 class UpdateDefaultGracePeriodRequest(BaseModel):
     default_grace_period_minutes: int = Field(ge=0)
+
+
+class UpdateAllowMultipleMenusRequest(BaseModel):
+    allow_multiple_menus: bool
 
 
 class UpdateLanguageRequest(BaseModel):

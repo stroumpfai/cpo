@@ -22,6 +22,7 @@ from models import (
     SummaryResponse,
     TeamInviteResponse,
     TeamMemberResponse,
+    UpdateAllowMultipleMenusRequest,
     UpdateCurrencyRequest,
     UpdateDefaultGracePeriodRequest,
     UpdateLanguageRequest,
@@ -74,6 +75,12 @@ def update_member_identifier(body: UpdateMemberIdentifierRequest, user: CPO):
 @router.patch("/default-grace-period", response_model=CPOResponse)
 def update_default_grace_period(body: UpdateDefaultGracePeriodRequest, user: CPO):
     cpo_service.update_default_grace_period(user.team_id, body.default_grace_period_minutes)
+    return cpo_service.get_profile(user.user_id)
+
+
+@router.patch("/allow-multiple-menus", response_model=CPOResponse)
+def update_allow_multiple_menus(body: UpdateAllowMultipleMenusRequest, user: CPO):
+    cpo_service.update_allow_multiple_menus(user.team_id, body.allow_multiple_menus)
     return cpo_service.get_profile(user.user_id)
 
 
@@ -131,7 +138,7 @@ def create_session(body: CreateSessionRequest, user: CPO):
         start_time=body.start_time,
         end_time=body.end_time,
         grace_period_minutes=body.grace_period_minutes,
-        menu_id=body.menu_id,
+        menu_ids=body.menu_ids,
     )
 
 

@@ -93,6 +93,7 @@ def get_profile(cpo_id: str) -> CPOResponse:
         currency=team.currency,
         member_identifier=team.member_identifier,
         default_grace_period_minutes=team.default_grace_period_minutes,
+        allow_multiple_menus=team.allow_multiple_menus,
         language=cpo.language,
     )
 
@@ -127,6 +128,10 @@ def update_member_identifier(team_id: str, member_identifier: str) -> TeamRecord
 
 def update_default_grace_period(team_id: str, minutes: int) -> TeamRecord:
     return _update_team_setting(team_id, default_grace_period_minutes=minutes)
+
+
+def update_allow_multiple_menus(team_id: str, allow_multiple_menus: bool) -> TeamRecord:
+    return _update_team_setting(team_id, allow_multiple_menus=allow_multiple_menus)
 
 
 def update_language(cpo_id: str, language: str | None) -> CPORecord:
@@ -180,13 +185,46 @@ def _session_to_dict(session: SessionFile, unique_link: str) -> dict:
             session.closed_at,
         ),
         "created_at": session.created_at,
-        "menu_id": session.menu_id,
+        "menu_ids": session.menu_ids,
     }
 
 
-def _resolve_session_menu(team_id: str, menu_id: str | None) -> Menu:
-    """Menu a new session will serve: the requested one, or the team's default."""
-    if menu_id is not None:
+def _resolve_session_menus(team_id: str, menu_ids: list[str] | None, allow_multiple: bool) -> list[Menu]:
+    """Menus a new session will serve: the requested ones, or the team's default.
+
+    None (omitted) -> the team's current default menu, exactly as before
+    multi-menu support existed. An explicit list must name at least one menu;
+    more than one is only accepted when the team has opted into
+    allow_multiple_menus. Duplicate ids are silently deduped (first
+    occurrence kept) rather than rejected, matching the "repair, don't crash"
+    pattern used elsewhere for CPO input.
+    """
+    if menu_ids is None:
+        menu = get_default_menu(team_id)
+        if menu is None:
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                code="no_menus",
+                message="Create a menu before opening a session.",
+            )
+        return [menu]
+
+    deduped = list(dict.fromkeys(menu_ids))
+    if not deduped:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="menu_ids_required",
+            message="Select at least one menu for the session.",
+        )
+    if len(deduped) > 1 and not allow_multiple:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="multiple_menus_not_allowed",
+            message="This team has not enabled multiple menus per session.",
+        )
+
+    menus = []
+    for menu_id in deduped:
         menu = get_menu(team_id, menu_id)
         if menu is None:
             raise AppError(
@@ -194,15 +232,8 @@ def _resolve_session_menu(team_id: str, menu_id: str | None) -> Menu:
                 code="menu_not_found",
                 message=_MENU_NOT_FOUND,
             )
-        return menu
-    menu = get_default_menu(team_id)
-    if menu is None:
-        raise AppError(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            code="no_menus",
-            message="Create a menu before opening a session.",
-        )
-    return menu
+        menus.append(menu)
+    return menus
 
 
 def create_session(
@@ -211,7 +242,7 @@ def create_session(
     start_time: str,
     end_time: str,
     grace_period_minutes: int,
-    menu_id: str | None = None,
+    menu_ids: list[str] | None = None,
 ) -> dict:
     # Session times are combined with session_date as a single calendar day
     # (see utils.session_datetime) — end_time <= start_time would place the
@@ -234,7 +265,7 @@ def create_session(
             message="Session end time has already passed. Please set a future end time.",
         )
 
-    menu = _resolve_session_menu(team.id, menu_id)
+    menus = _resolve_session_menus(team.id, menu_ids, team.allow_multiple_menus)
 
     for s in list_sessions(team.id):
         st = compute_session_status(s.session_date, s.start_time, s.end_time, s.grace_period_minutes, s.closed_at)
@@ -254,7 +285,7 @@ def create_session(
         end_time=end_time,
         grace_period_minutes=grace_period_minutes,
         created_at=datetime.now(tz=timezone.utc),
-        menu_id=menu.id,
+        menu_ids=[m.id for m in menus],
     )
     save_session(session)
     return _session_to_dict(session, team.unique_link)
@@ -342,7 +373,7 @@ def update_menu(team_id: str, menu_id: str, body: UpdateMenuRequest) -> MenuResp
 def delete_menu(team_id: str, menu_id: str) -> None:
     get_menu_or_404(team_id, menu_id)
     for s in list_sessions(team_id):
-        if s.menu_id != menu_id:
+        if menu_id not in s.menu_ids:
             continue
         st = compute_session_status(
             s.session_date, s.start_time, s.end_time,

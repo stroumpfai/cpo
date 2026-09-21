@@ -141,6 +141,9 @@ def migrate_legacy_json_if_needed() -> None:
 
                 menu_path = cpo_dir / "menu.json"
                 default_menu_id: str | None = None
+                # "Default" matches the menus table's server_default for
+                # `name` — used below to backfill orders.menu_name.
+                default_menu_name = "Default"
                 if menu_path.exists():
                     current_file = str(menu_path)
                     menu = MenuFile.model_validate(_load_json(menu_path))
@@ -171,11 +174,21 @@ def migrate_legacy_json_if_needed() -> None:
                     session_data = session.model_dump(mode="json")
                     order_dicts = session_data.pop("orders")
                     session_data["team_id"] = session_data.pop("cpo_id")
-                    # Legacy sessions were all served from the CPO's only menu.
-                    session_data["menu_id"] = default_menu_id
+                    # sessions no longer carries menu_id directly — the menu
+                    # link lives in session_menus (see below).
+                    session_data.pop("menu_id")
                     conn.execute(S.sessions.insert().values(**session_data))
                     counts["sessions"] += 1
+                    # Legacy sessions were all served from the CPO's only menu.
+                    if default_menu_id is not None:
+                        conn.execute(S.session_menus.insert().values(
+                            session_id=session.id, menu_id=default_menu_id,
+                        ))
                     for order in order_dicts:
+                        # Backfill the order-time menu snapshot the same way,
+                        # so per-menu stats work for imported history too.
+                        order["menu_id"] = default_menu_id
+                        order["menu_name"] = default_menu_name if default_menu_id else None
                         conn.execute(S.orders.insert().values(**order))
                         counts["orders"] += 1
         except Exception:

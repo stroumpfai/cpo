@@ -82,7 +82,7 @@ describe('NewSession', () => {
       });
     });
 
-    it('includes the selected menu_id in the session payload', async () => {
+    it('includes the selected menu as menu_ids in the session payload', async () => {
       const user = userEvent.setup();
       mockGet();
       api.post.mockResolvedValue({ id: 's1' });
@@ -96,9 +96,73 @@ describe('NewSession', () => {
       await waitFor(() => {
         expect(api.post).toHaveBeenCalledWith(
           '/cpo/sessions',
-          expect.objectContaining({ menu_id: 'm1' })
+          expect.objectContaining({ menu_ids: ['m1'] })
         );
       });
+    });
+  });
+
+  describe('multiple menus allowed', () => {
+    function mockGetMultiMenu() {
+      api.get.mockImplementation(url => {
+        if (url === '/cpo/me') return Promise.resolve({ ...mockCpo, allow_multiple_menus: true });
+        if (url === '/cpo/menus') return Promise.resolve(mockMenus);
+        if (url === '/cpo/sessions') return Promise.resolve([]);
+        return Promise.reject(new Error(`unexpected GET ${url}`));
+      });
+    }
+
+    it('renders a checkbox per menu instead of the single-select', async () => {
+      mockGetMultiMenu();
+      renderNewSession();
+      await waitFor(() => {
+        expect(screen.getByRole('checkbox', { name: 'Pizzas' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Thai' })).toBeInTheDocument();
+      });
+      expect(screen.queryByLabelText('Menu')).not.toBeInTheDocument();
+    });
+
+    it('preselects the default menu checkbox', async () => {
+      mockGetMultiMenu();
+      renderNewSession();
+      await waitFor(() => {
+        expect(screen.getByRole('checkbox', { name: 'Thai' })).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: 'Pizzas' })).not.toBeChecked();
+      });
+    });
+
+    it('submits every checked menu as menu_ids', async () => {
+      const user = userEvent.setup();
+      mockGetMultiMenu();
+      api.post.mockResolvedValue({ id: 's1' });
+
+      renderNewSession();
+      await waitFor(() => screen.getByRole('checkbox', { name: 'Pizzas' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Pizzas' }));
+      await user.click(screen.getByRole('button', { name: /Open session/i }));
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith(
+          '/cpo/sessions',
+          expect.objectContaining({ menu_ids: expect.arrayContaining(['m1', 'm2']) })
+        );
+      });
+    });
+
+    it('blocks submit with an error when nothing is checked', async () => {
+      const user = userEvent.setup();
+      mockGetMultiMenu();
+      api.post.mockResolvedValue({ id: 's1' });
+
+      renderNewSession();
+      await waitFor(() => screen.getByRole('checkbox', { name: 'Thai' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Thai' }));   // uncheck the preselected default
+      await user.click(screen.getByRole('button', { name: /Open session/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Select at least one menu for the session.')).toBeInTheDocument();
+      });
+      expect(api.post).not.toHaveBeenCalled();
     });
   });
 

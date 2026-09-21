@@ -25,6 +25,7 @@ import {
   loginAs,
   apiLogin,
   setMemberIdentifier,
+  setAllowMultipleMenus,
   TEST_ADMIN,
 } from './fixtures.js';
 
@@ -589,5 +590,117 @@ test.describe('Scenario 14 — Copy emails', () => {
     await expect(page.locator('button:has-text("✓ copied")')).toBeVisible();
     const clipboard = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboard).toBe('alice@example.com');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Scenario 15 — Multi-menu sessions
+// ---------------------------------------------------------------------------
+
+test.describe('Scenario 15 — Multi-menu sessions', () => {
+  test.beforeEach(() => resetTestData());
+
+  test('a team that never enables the setting keeps the single-menu flow unchanged', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    await seedCpo(BASE_URL, adminToken, TEST_CPO);
+    const cpoToken = await apiLogin(BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await seedMenu(BASE_URL, cpoToken, PIZZAS);
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/new-session`);
+
+    // Regression guard: still the single <select>, not the checkbox list.
+    await expect(page.locator('label:has-text("Menu")')).toBeVisible();
+    await expect(page.locator('#sess-menu')).toBeVisible();
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+  });
+
+  test('CPO enables multiple menus, opens a two-menu session, and the dashboard splits by delivery', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    await seedCpo(BASE_URL, adminToken, TEST_CPO);
+    const cpoToken = await apiLogin(BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    const { pizzas: pizzeriaPizzas } = await seedMenu(BASE_URL, cpoToken, PIZZAS, { name: 'Pizzeria' });
+    const { pizzas: thaiPizzas } = await seedMenu(
+      BASE_URL, cpoToken, [{ name: 'Pad Thai', price: 16.00 }], { name: 'Thai Place' }
+    );
+
+    // Enable the setting through the actual Settings UI.
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/settings`);
+    await page.getByRole('checkbox', { name: 'Allow multiple menus per session' }).check();
+    await page.click('button:has-text("Save")');
+    await expect(page.locator('text=Saved.')).toBeVisible();
+
+    // Open a session serving both menus via the checkbox list.
+    await page.goto(`${BASE_URL}/dashboard/new-session`);
+    await expect(page.getByRole('checkbox', { name: 'Pizzeria' })).toBeVisible();
+    await page.getByRole('checkbox', { name: 'Thai Place' }).check();
+    const now  = new Date();
+    const pad  = (n) => String(n).padStart(2, '0');
+    await page.fill('#sess-date', `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`);
+    await page.fill('#sess-start', `${pad(now.getHours())}:${pad(now.getMinutes())}`);
+    await page.fill('#sess-end', `${pad((now.getHours() + 2) % 24)}:${pad(now.getMinutes())}`);
+    await page.click('button[type="submit"]:has-text("Open session")');
+    await page.waitForURL(/\/dashboard$/);
+
+    // Team member: the pizza picker is grouped by delivery service.
+    const cpoRes = await fetch(`${BASE_URL}/api/cpo/me`, { headers: { Authorization: `Bearer ${cpoToken}` } });
+    const { unique_link } = await cpoRes.json();
+    await page.goto(`${BASE_URL}/orders/${unique_link}`);
+    await expect(page.locator('optgroup[label="Pizzeria"]')).toHaveCount(1);
+    await expect(page.locator('optgroup[label="Thai Place"]')).toHaveCount(1);
+
+    // Order one plate from each menu (both land in a single submit request,
+    // but the per-IP rate limit is a shared in-process store across the
+    // whole spec run — clear any window left warm by an earlier scenario).
+    await page.waitForTimeout(5100);
+    await page.fill('#order-name', 'Alice');
+    await page.selectOption('#order-pizza', pizzeriaPizzas[0].id);
+    await page.click('button:has-text("add to your order")');
+    await page.selectOption('#order-pizza', thaiPizzas[0].id);
+    await page.click('button:has-text("add to your order")');
+    await page.click('button:has-text("submit order")');
+    await expect(page.locator('h1')).toContainText('Order placed!');
+
+    // The browser still holds the CPO token from opening the session above;
+    // clear it so loginAs's /login visit isn't redirected straight through.
+    await page.evaluate(() => localStorage.clear());
+
+    // CPO dashboard: per-person table gains a delivery column…
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await expect(page.locator('.data-table').first()).toContainText('delivery');
+    await expect(page.locator('.data-table').first()).toContainText('Pizzeria');
+    await expect(page.locator('.data-table').first()).toContainText('Thai Place');
+
+    // …and the pizzeria tab splits into one section per delivery service.
+    await page.click('button:has-text("List for ordering at Restaurant")');
+    const pizzeriaTable = page.locator('.no-print .data-table');
+    await expect(pizzeriaTable).toContainText('Pizzeria');
+    await expect(pizzeriaTable).toContainText('Thai Place');
+    await expect(pizzeriaTable).toContainText('Margherita');
+    await expect(pizzeriaTable).toContainText('Pad Thai');
+  });
+
+  test('deleting a menu still in use by an active multi-menu session is blocked', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    await seedCpo(BASE_URL, adminToken, TEST_CPO);
+    const cpoToken = await apiLogin(BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    const { menu: pizzeriaMenu } = await seedMenu(BASE_URL, cpoToken, PIZZAS, { name: 'Pizzeria' });
+    const { menu: thaiMenu } = await seedMenu(
+      BASE_URL, cpoToken, [{ name: 'Pad Thai', price: 16.00 }], { name: 'Thai Place' }
+    );
+    await setAllowMultipleMenus(BASE_URL, cpoToken, true);
+    await seedSession(BASE_URL, cpoToken, {
+      ...utcSessionWindow(),
+      menuIds: [pizzeriaMenu.id, thaiMenu.id],
+    });
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/menus`);
+
+    page.on('dialog', dialog => dialog.accept());
+    await page.locator('tr', { hasText: 'Thai Place' }).locator('button:has-text("✕ delete")').click();
+
+    await expect(page.locator('.alert-error')).toContainText(/active or upcoming session/i);
   });
 });

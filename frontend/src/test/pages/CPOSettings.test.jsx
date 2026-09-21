@@ -116,6 +116,20 @@ describe('CPOSettings', () => {
         await screen.findByText(/Applies to new orders only/i)
       ).toBeInTheDocument();
     });
+
+    it('loads the allow-multiple-menus checkbox from /cpo/me', async () => {
+      api.get.mockResolvedValue({ ...mockCpo, allow_multiple_menus: true });
+      renderSettings();
+
+      expect(await screen.findByRole('checkbox', { name: /Allow multiple menus per session/i })).toBeChecked();
+    });
+
+    it('defaults the allow-multiple-menus checkbox to unchecked', async () => {
+      api.get.mockResolvedValue(mockCpo);
+      renderSettings();
+
+      expect(await screen.findByRole('checkbox', { name: /Allow multiple menus per session/i })).not.toBeChecked();
+    });
   });
 
   describe('translated', () => {
@@ -160,6 +174,22 @@ describe('CPOSettings', () => {
       await waitFor(() => {
         expect(api.patch).toHaveBeenCalledWith('/cpo/default-grace-period', {
           default_grace_period_minutes: 3,
+        });
+      });
+    });
+
+    it('issues a PATCH for allow-multiple-menus when the checkbox is toggled', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(mockCpo);
+      renderSettings();
+
+      await waitFor(() => screen.getByRole('checkbox', { name: /Allow multiple menus per session/i }));
+      await user.click(screen.getByRole('checkbox', { name: /Allow multiple menus per session/i }));
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      await waitFor(() => {
+        expect(api.patch).toHaveBeenCalledWith('/cpo/allow-multiple-menus', {
+          allow_multiple_menus: true,
         });
       });
     });

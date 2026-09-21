@@ -52,6 +52,8 @@ CODES = frozenset({
     "session_end_passed",
     "end_before_start",
     "no_menus",
+    "menu_ids_required",
+    "multiple_menus_not_allowed",
     # Menus & items
     "menu_not_found",
     "menu_name_required",

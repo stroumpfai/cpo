@@ -37,7 +37,7 @@ def _add_active_session(seeded_config, menu_id: str | None = "default") -> Sessi
     """Save a session whose time window covers right now (start 00:00, end 23:59).
 
     menu_id: "default" links the session to the CPO's default menu (creating it
-    if needed); None saves a legacy session without a menu reference.
+    if needed); None saves a legacy session without any menu reference.
     """
     cpo_id = seeded_config["cpo_id"]
     if menu_id == "default":
@@ -51,7 +51,7 @@ def _add_active_session(seeded_config, menu_id: str | None = "default") -> Sessi
         end_time="23:59",
         grace_period_minutes=2,
         created_at=datetime.now(tz=timezone.utc),
-        menu_id=menu_id,
+        menu_ids=[menu_id] if menu_id else [],
     )
     storage.save_session(session)
     return session
@@ -68,7 +68,7 @@ def _add_closed_session(seeded_config) -> SessionFile:
         end_time="12:00",
         grace_period_minutes=2,
         created_at=datetime.now(tz=timezone.utc),
-        menu_id=_default_menu(cpo_id).id,
+        menu_ids=[_default_menu(cpo_id).id],
     )
     storage.save_session(session)
     return session
@@ -148,14 +148,18 @@ def test_get_status_includes_pizzeria_url(client, seeded_config):
     link = _unique_link(seeded_config)
     r = client.get(f"/api/orders/{link}")
     assert r.status_code == 200
-    assert r.json()["pizzeria_url"] == "https://pizzeria.example.com"
+    menus = r.json()["menus"]
+    assert len(menus) == 1
+    assert menus[0]["pizzeria_url"] == "https://pizzeria.example.com"
 
 
 def test_get_status_pizzeria_url_null_when_not_set(client, seeded_config):
     _add_active_session(seeded_config)
     link = _unique_link(seeded_config)
     r = client.get(f"/api/orders/{link}")
-    assert r.json()["pizzeria_url"] is None
+    menus = r.json()["menus"]
+    assert len(menus) == 1
+    assert menus[0]["pizzeria_url"] is None
 
 
 def test_get_status_includes_currency(client, seeded_config):
@@ -431,7 +435,36 @@ def test_get_status_serves_session_menu_not_default(client, seeded_config):
     assert r.status_code == 200
     body = r.json()
     assert [p["name"] for p in body["pizzas"]] == ["Pad Thai"]
-    assert body["pizzeria_url"] == "https://thai.example.com"
+    assert body["pizzas"][0]["menu_id"] == menu.id
+    assert body["pizzas"][0]["menu_name"] == "Thai"
+    assert [m["pizzeria_url"] for m in body["menus"]] == ["https://thai.example.com"]
+
+
+def test_get_status_multi_menu_session_pools_all_pizzas(client, seeded_config, cpo_headers):
+    """A session serving several menus lists every menu's pizzas and links."""
+    default_pizza = _add_pizza(seeded_config)
+    thai_menu, thai_pizza = _add_second_menu_with_pizza(seeded_config)
+    cpo_id = seeded_config["cpo_id"]
+    default_menu = _default_menu(cpo_id)
+    session = SessionFile(
+        id=new_id(),
+        team_id=cpo_id,
+        team_name="Engineering",
+        session_date=_utcnow().date(),
+        start_time="00:00",
+        end_time="23:59",
+        grace_period_minutes=2,
+        created_at=datetime.now(tz=timezone.utc),
+        menu_ids=[default_menu.id, thai_menu.id],
+    )
+    storage.save_session(session)
+
+    r = client.get(f"/api/orders/{_unique_link(seeded_config)}")
+    assert r.status_code == 200
+    body = r.json()
+    names = {p["name"] for p in body["pizzas"]}
+    assert names == {default_pizza.name, thai_pizza.name}
+    assert {m["id"] for m in body["menus"]} == {default_menu.id, thai_menu.id}
 
 
 def test_submit_pizza_from_other_menu_rejected(client, seeded_config):
@@ -460,6 +493,55 @@ def test_submit_from_session_menu_succeeds(client, seeded_config):
     )
     assert r.status_code == 200
     assert r.json()["orders_created"] == 1
+
+
+def test_submit_order_stamps_menu_snapshot(client, seeded_config):
+    """The order row records which menu the pizza was picked from."""
+    order_service.clear_rate_limit()
+    menu, thai_pizza = _add_second_menu_with_pizza(seeded_config)
+    session = _add_active_session(seeded_config, menu_id=menu.id)
+
+    client.post(
+        f"/api/orders/{_unique_link(seeded_config)}/submit",
+        json={"items": [{"member_name": "Alice", "pizza_id": thai_pizza.id}]},
+    )
+    loaded = storage.load_session(seeded_config["cpo_id"], session.id)
+    assert loaded.orders[0].menu_id == menu.id
+    assert loaded.orders[0].menu_name == "Thai"
+
+
+def test_submit_from_each_menu_in_multi_menu_session(client, seeded_config):
+    """Each pizza in the cart is stamped with its own menu, even across menus."""
+    order_service.clear_rate_limit()
+    default_pizza = _add_pizza(seeded_config)
+    thai_menu, thai_pizza = _add_second_menu_with_pizza(seeded_config)
+    cpo_id = seeded_config["cpo_id"]
+    default_menu = _default_menu(cpo_id)
+    session = SessionFile(
+        id=new_id(),
+        team_id=cpo_id,
+        team_name="Engineering",
+        session_date=_utcnow().date(),
+        start_time="00:00",
+        end_time="23:59",
+        grace_period_minutes=2,
+        created_at=datetime.now(tz=timezone.utc),
+        menu_ids=[default_menu.id, thai_menu.id],
+    )
+    storage.save_session(session)
+
+    r = client.post(
+        f"/api/orders/{_unique_link(seeded_config)}/submit",
+        json={"items": [
+            {"member_name": "Alice", "pizza_id": default_pizza.id},
+            {"member_name": "Alice", "pizza_id": thai_pizza.id},
+        ]},
+    )
+    assert r.status_code == 200
+    loaded = storage.load_session(cpo_id, session.id)
+    by_pizza = {o.pizza_id: o for o in loaded.orders}
+    assert by_pizza[default_pizza.id].menu_id == default_menu.id
+    assert by_pizza[thai_pizza.id].menu_id == thai_menu.id
 
 
 def test_legacy_session_without_menu_falls_back_to_default(client, seeded_config):

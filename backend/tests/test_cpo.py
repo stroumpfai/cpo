@@ -526,27 +526,143 @@ def test_create_session_without_menu_rejected(client, seeded_config, cpo_headers
 def test_create_session_uses_default_menu_when_omitted(client, seeded_config, seeded_menu, cpo_headers):
     r = client.post("/api/cpo/sessions", json=SESSION_BODY, headers=cpo_headers)
     assert r.status_code == 201
-    assert r.json()["menu_id"] == seeded_menu.id
+    assert r.json()["menu_ids"] == [seeded_menu.id]
 
 
 def test_create_session_with_explicit_menu(client, seeded_config, seeded_menu, cpo_headers):
     other = client.post("/api/cpo/menus", json={"name": "Thai"}, headers=cpo_headers).json()
     r = client.post(
         "/api/cpo/sessions",
-        json={**SESSION_BODY, "menu_id": other["id"]},
+        json={**SESSION_BODY, "menu_ids": [other["id"]]},
         headers=cpo_headers,
     )
     assert r.status_code == 201
-    assert r.json()["menu_id"] == other["id"]
+    assert r.json()["menu_ids"] == [other["id"]]
 
 
 def test_create_session_with_unknown_menu_rejected(client, seeded_config, seeded_menu, cpo_headers):
     r = client.post(
         "/api/cpo/sessions",
-        json={**SESSION_BODY, "menu_id": new_id()},
+        json={**SESSION_BODY, "menu_ids": [new_id()]},
         headers=cpo_headers,
     )
     assert r.status_code == 422
+
+
+def test_create_session_with_empty_menu_ids_rejected(client, seeded_config, seeded_menu, cpo_headers):
+    r = client.post(
+        "/api/cpo/sessions",
+        json={**SESSION_BODY, "menu_ids": []},
+        headers=cpo_headers,
+    )
+    assert r.status_code == 422
+    assert r.json()["code"] == "menu_ids_required"
+
+
+def test_create_session_with_multiple_menus_rejected_when_not_allowed(
+    client, seeded_config, seeded_menu, cpo_headers
+):
+    other = client.post("/api/cpo/menus", json={"name": "Thai"}, headers=cpo_headers).json()
+    r = client.post(
+        "/api/cpo/sessions",
+        json={**SESSION_BODY, "menu_ids": [seeded_menu.id, other["id"]]},
+        headers=cpo_headers,
+    )
+    assert r.status_code == 422
+    assert r.json()["code"] == "multiple_menus_not_allowed"
+
+
+def test_create_session_with_multiple_menus_allowed_when_enabled(
+    client, seeded_config, seeded_menu, cpo_headers
+):
+    other = client.post("/api/cpo/menus", json={"name": "Thai"}, headers=cpo_headers).json()
+    client.patch("/api/cpo/allow-multiple-menus", json={"allow_multiple_menus": True}, headers=cpo_headers)
+    r = client.post(
+        "/api/cpo/sessions",
+        json={**SESSION_BODY, "menu_ids": [seeded_menu.id, other["id"]]},
+        headers=cpo_headers,
+    )
+    assert r.status_code == 201
+    assert r.json()["menu_ids"] == [seeded_menu.id, other["id"]]
+
+
+def test_create_session_dedupes_repeated_menu_ids(client, seeded_config, seeded_menu, cpo_headers):
+    r = client.post(
+        "/api/cpo/sessions",
+        json={**SESSION_BODY, "menu_ids": [seeded_menu.id, seeded_menu.id]},
+        headers=cpo_headers,
+    )
+    assert r.status_code == 201
+    assert r.json()["menu_ids"] == [seeded_menu.id]
+
+
+def test_create_session_menu_from_other_team_rejected(client, seeded_config, seeded_menu, admin_headers, cpo_headers):
+    create = client.post(
+        "/api/admin/cpos",
+        json={
+            "username": "mary2",
+            "email": "mary2@example.com",
+            "team_name": "Design2",
+            "initial_password": "DesignPass8899",  # NOSONAR
+        },
+        headers=admin_headers,
+    )
+    mary_login_id = create.json()["members"][0]["id"]
+    from security import create_token
+    other_headers = {"Authorization": f"Bearer {create_token(mary_login_id, 'cpo')}"}
+    other_menu = client.post("/api/cpo/menus", json={"name": "Other Team Menu"}, headers=other_headers).json()
+
+    r = client.post(
+        "/api/cpo/sessions",
+        json={**SESSION_BODY, "menu_ids": [other_menu["id"]]},
+        headers=cpo_headers,
+    )
+    assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# PATCH /api/cpo/allow-multiple-menus
+# ---------------------------------------------------------------------------
+
+def test_get_me_includes_allow_multiple_menus_default_false(client, seeded_config, cpo_headers):
+    r = client.get("/api/cpo/me", headers=cpo_headers)
+    assert r.status_code == 200
+    assert r.json()["allow_multiple_menus"] is False
+
+
+def test_update_allow_multiple_menus_success(client, seeded_config, cpo_headers):
+    r = client.patch("/api/cpo/allow-multiple-menus", json={"allow_multiple_menus": True}, headers=cpo_headers)
+    assert r.status_code == 200
+    assert r.json()["allow_multiple_menus"] is True
+
+
+def test_update_allow_multiple_menus_reflected_in_get_me(client, seeded_config, cpo_headers):
+    client.patch("/api/cpo/allow-multiple-menus", json={"allow_multiple_menus": True}, headers=cpo_headers)
+    r = client.get("/api/cpo/me", headers=cpo_headers)
+    assert r.json()["allow_multiple_menus"] is True
+
+
+def test_update_allow_multiple_menus_requires_cpo(client, seeded_config, admin_headers):
+    r = client.patch("/api/cpo/allow-multiple-menus", json={"allow_multiple_menus": True}, headers=admin_headers)
+    assert r.status_code == 403
+
+
+def test_update_allow_multiple_menus_requires_auth(client, seeded_config):
+    r = client.patch("/api/cpo/allow-multiple-menus", json={"allow_multiple_menus": True})
+    assert r.status_code == 401
+
+
+def test_delete_menu_in_use_by_one_of_several_rejected(client, seeded_config, seeded_menu, cpo_headers):
+    other = client.post("/api/cpo/menus", json={"name": "Thai"}, headers=cpo_headers).json()
+    client.patch("/api/cpo/allow-multiple-menus", json={"allow_multiple_menus": True}, headers=cpo_headers)
+    r1 = client.post(
+        "/api/cpo/sessions",
+        json={**SESSION_BODY, "menu_ids": [seeded_menu.id, other["id"]]},
+        headers=cpo_headers,
+    )
+    assert r1.status_code == 201
+    r = client.delete(f"/api/cpo/menus/{other['id']}", headers=cpo_headers)
+    assert r.status_code == 409
 
 
 def test_create_session_invalid_time(client, seeded_config, cpo_headers):
@@ -651,6 +767,34 @@ def test_summary_distribution(client, seeded_config, cpo_headers, monkeypatch, t
     assert len(body["distribution"]) == 2
     names = [row["member_name"] for row in body["distribution"]]
     assert "Alice" in names and "Bob" in names
+
+
+def test_summary_distribution_includes_menu_name(client, seeded_config, cpo_headers):
+    """Regression: build_summary must echo each order's menu snapshot onto
+    the distribution row, not just the pizzeria aggregation."""
+    team_id = seeded_config["team_id"]
+    session = SessionFile(
+        id=new_id(),
+        team_id=team_id,
+        team_name="Engineering",
+        session_date=date(2026, 5, 14),
+        start_time="11:30",
+        end_time="12:00",
+        created_at=datetime.now(tz=timezone.utc),
+    )
+    session.orders = [
+        Order(
+            id=new_id(), session_id=session.id, member_name="Alice",
+            pizza_id="p1", pizza_name="Margherita", pizza_price=12.50,
+            total_price=12.50, created_at=datetime.now(tz=timezone.utc),
+            client_ip="10.0.0.1", menu_id="m1", menu_name="Pizzeria",
+        ),
+    ]
+    storage.save_session(session)
+
+    r = client.get(f"/api/cpo/sessions/{session.id}/summary", headers=cpo_headers)
+    assert r.status_code == 200
+    assert r.json()["distribution"][0]["menu_name"] == "Pizzeria"
 
 
 def test_summary_distribution_sorted_by_name(client, seeded_config, cpo_headers, monkeypatch, tmp_path):

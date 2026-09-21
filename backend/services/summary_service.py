@@ -24,27 +24,37 @@ def build_summary(session: SessionFile) -> SummaryResponse:
                 created_at=o.created_at,
                 comment=o.comment,
                 received=o.received,
+                menu_name=o.menu_name,
             )
             for o in session.orders
         ],
         key=lambda r: r.member_name.lower(),
     )
 
-    agg: dict[str, dict] = defaultdict(lambda: {"count": 0, "total": 0.0, "comments": defaultdict(int)})
+    # Keyed on (menu_id, pizza_name) rather than pizza_name alone, so two
+    # menus each selling e.g. "Margherita" produce two separate rows instead
+    # of merging into one count — each is typically a different pizzeria.
+    agg: dict[tuple[str | None, str], dict] = defaultdict(
+        lambda: {"menu_name": None, "count": 0, "total": 0.0, "comments": defaultdict(int)}
+    )
     for o in session.orders:
-        agg[o.pizza_name]["count"] += 1
-        agg[o.pizza_name]["total"] += o.pizza_price
+        key = (o.menu_id, o.pizza_name)
+        agg[key]["menu_name"] = o.menu_name
+        agg[key]["count"] += 1
+        agg[key]["total"] += o.pizza_price
         if o.comment:
-            agg[o.pizza_name]["comments"][o.comment] += 1
+            agg[key]["comments"][o.comment] += 1
 
     pizzeria = [
         PizzeriaRow(
-            pizza_name=name,
+            menu_id=menu_id,
+            menu_name=d["menu_name"],
+            pizza_name=pizza_name,
             count=d["count"],
             total_price=round(d["total"], 2),
             comments=[CommentCount(text=t, count=c) for t, c in sorted(d["comments"].items())],
         )
-        for name, d in sorted(agg.items())
+        for (menu_id, pizza_name), d in sorted(agg.items(), key=lambda kv: (kv[0][1], kv[0][0] or ""))
     ]
 
     return SummaryResponse(

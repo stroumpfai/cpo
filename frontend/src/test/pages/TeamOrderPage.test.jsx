@@ -33,10 +33,22 @@ const activeSession = {
   session_date: '2026-05-17',
   start_time: '10:00',
   end_time: '23:59',  // far-future end keeps countdown active for the full test run
-  pizzeria_url: 'https://pizzeria.example.com',
+  menus: [{ id: 'm1', name: 'Default', pizzeria_url: 'https://pizzeria.example.com' }],
   pizzas: [
-    { id: 'p1', name: 'Margherita', price: 12.5 },
-    { id: 'p2', name: 'Pepperoni', price: 14 },
+    { id: 'p1', name: 'Margherita', price: 12.5, menu_id: 'm1', menu_name: 'Default' },
+    { id: 'p2', name: 'Pepperoni', price: 14, menu_id: 'm1', menu_name: 'Default' },
+  ],
+};
+
+const multiMenuSession = {
+  ...activeSession,
+  menus: [
+    { id: 'm1', name: 'Default', pizzeria_url: 'https://pizzeria.example.com' },
+    { id: 'm2', name: 'Thai', pizzeria_url: null },
+  ],
+  pizzas: [
+    { id: 'p1', name: 'Margherita', price: 12.5, menu_id: 'm1', menu_name: 'Default' },
+    { id: 'p3', name: 'Pad Thai', price: 16, menu_id: 'm2', menu_name: 'Thai' },
   ],
 };
 
@@ -133,11 +145,43 @@ describe('TeamOrderPage', () => {
       });
     });
 
-    it('shows dash when pizzeria_url is not set', async () => {
-      api.get.mockResolvedValue({ ...activeSession, pizzeria_url: null });
+    it('shows dash when no menu has a pizzeria_url', async () => {
+      api.get.mockResolvedValue({ ...activeSession, menus: [{ id: 'm1', name: 'Default', pizzeria_url: null }] });
       renderTeamOrderPage();
       await waitFor(() => screen.getByText(/Restaurant menu/i));
       expect(screen.queryByRole('link', { name: /view online/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('multiple menus', () => {
+    it('groups the pizza picker into one optgroup per menu', async () => {
+      api.get.mockResolvedValue(multiMenuSession);
+      renderTeamOrderPage();
+      await waitFor(() => {
+        expect(screen.getByRole('option', { name: /Margherita/ })).toBeInTheDocument();
+      });
+      const groups = screen.getAllByRole('group');
+      expect(groups.map(g => g.getAttribute('label'))).toEqual(['Default', 'Thai']);
+    });
+
+    it('links each menu by name instead of a single generic "view online"', async () => {
+      api.get.mockResolvedValue(multiMenuSession);
+      renderTeamOrderPage();
+      await waitFor(() => {
+        const link = screen.getByRole('link', { name: 'Default' });
+        expect(link).toHaveAttribute('href', 'https://pizzeria.example.com');
+      });
+      expect(screen.queryByRole('link', { name: 'Thai' })).not.toBeInTheDocument();   // no url for Thai
+      expect(screen.queryByRole('link', { name: /view online/i })).not.toBeInTheDocument();
+    });
+
+    it('flat pizza dropdown (no optgroups) when the session serves one menu', async () => {
+      api.get.mockResolvedValue(activeSession);
+      renderTeamOrderPage();
+      await waitFor(() => {
+        expect(screen.getByRole('option', { name: /Margherita/ })).toBeInTheDocument();
+      });
+      expect(screen.queryAllByRole('group')).toHaveLength(0);
     });
   });
 

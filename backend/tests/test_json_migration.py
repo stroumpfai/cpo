@@ -112,7 +112,7 @@ def test_import_populates_database(legacy_tree):
     assert [s.id for s in sessions] == [SESSION_A, SESSION_B]
     assert sessions[1].closed_at is not None
     # legacy sessions are linked to the menu created during the import
-    assert [s.menu_id for s in sessions] == [menu.id, menu.id]
+    assert [s.menu_ids for s in sessions] == [[menu.id], [menu.id]]
 
     # legacy orders get model defaults for missing fields
     order = sessions[0].orders[0]
@@ -120,6 +120,9 @@ def test_import_populates_database(legacy_tree):
     assert order.comment is None
     assert order.received is False
     assert order.quantity == 1
+    # order-time menu snapshot is backfilled too, for per-menu stats
+    assert order.menu_id == menu.id
+    assert order.menu_name == "Default"
 
 
 def test_import_archives_json_tree(legacy_tree):
@@ -205,9 +208,14 @@ def test_migration_0003_backfills_session_menu(tmp_path, monkeypatch):
 
     command.upgrade(alembic_cfg, "head")
 
+    # 0003 backfilled sessions.menu_id; 0009 later moves that link into
+    # session_menus (and drops the column) — this proves the chain survives
+    # end to end on an upgrade all the way to head.
     engine = create_engine(f"sqlite:///{db_path}")
     with engine.connect() as conn:
-        row = conn.exec_driver_sql("SELECT menu_id FROM sessions WHERE id = ?", (SESSION_A,)).first()
+        row = conn.exec_driver_sql(
+            "SELECT menu_id FROM session_menus WHERE session_id = ?", (SESSION_A,)
+        ).first()
     engine.dispose()
     assert row[0] == menu_id
 

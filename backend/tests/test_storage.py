@@ -351,14 +351,30 @@ def test_delete_default_menu_promotes_oldest_remaining(tmp_path):
     assert [m.is_default for m in menus] == [True, False]
 
 
-def test_delete_menu_nulls_session_reference(tmp_path):
+def test_delete_menu_removes_session_menus_link(tmp_path):
+    """Deleting a menu drops its session_menus row (CASCADE) rather than
+    nulling a column — the session itself is untouched."""
     _seed_cpo()
     menu = storage.create_menu("cpo-1", "Pizzas")
     s = _make_session()
-    s.menu_id = menu.id
+    s.menu_ids = [menu.id]
     storage.save_session(s)
     storage.delete_menu("cpo-1", menu.id)
-    assert storage.load_session("cpo-1", s.id).menu_id is None
+    loaded = storage.load_session("cpo-1", s.id)
+    assert loaded is not None
+    assert loaded.menu_ids == []
+
+
+def test_delete_menu_leaves_other_menus_of_same_session(tmp_path):
+    """A session serving several menus keeps the rest when one is deleted."""
+    _seed_cpo()
+    menu_a = storage.create_menu("cpo-1", "Pizzas")
+    menu_b = storage.create_menu("cpo-1", "Thai")
+    s = _make_session()
+    s.menu_ids = [menu_a.id, menu_b.id]
+    storage.save_session(s)
+    storage.delete_menu("cpo-1", menu_a.id)
+    assert storage.load_session("cpo-1", s.id).menu_ids == [menu_b.id]
 
 
 def test_delete_menu_unknown_returns_false(tmp_path):
@@ -420,12 +436,35 @@ def test_list_sessions_visible_to_same_team(tmp_path):
     assert [s.id for s in sessions] == [s1.id]
 
 
-def test_session_roundtrip_preserves_menu_id(tmp_path):
+def test_session_roundtrip_preserves_menu_ids(tmp_path):
     s = _make_session()
     menu = storage.create_menu(s.team_id, "Pizzas")
-    s.menu_id = menu.id
+    s.menu_ids = [menu.id]
     storage.save_session(s)
-    assert storage.load_session(s.team_id, s.id).menu_id == menu.id
+    assert storage.load_session(s.team_id, s.id).menu_ids == [menu.id]
+
+
+def test_session_roundtrip_preserves_menu_ids_order(tmp_path):
+    """Several menus round-trip in the order they were attached."""
+    s = _make_session()
+    menu_a = storage.create_menu(s.team_id, "Pizzas")
+    menu_b = storage.create_menu(s.team_id, "Thai")
+    menu_c = storage.create_menu(s.team_id, "Burgers")
+    s.menu_ids = [menu_b.id, menu_c.id, menu_a.id]
+    storage.save_session(s)
+    assert storage.load_session(s.team_id, s.id).menu_ids == [menu_b.id, menu_c.id, menu_a.id]
+
+
+def test_save_session_replaces_menu_ids(tmp_path):
+    """Re-saving a session with a different menu_ids list fully replaces it."""
+    s = _make_session()
+    menu_a = storage.create_menu(s.team_id, "Pizzas")
+    menu_b = storage.create_menu(s.team_id, "Thai")
+    s.menu_ids = [menu_a.id]
+    storage.save_session(s)
+    s.menu_ids = [menu_b.id]
+    storage.save_session(s)
+    assert storage.load_session(s.team_id, s.id).menu_ids == [menu_b.id]
 
 
 def test_save_session_preserves_concurrent_orders(tmp_path):

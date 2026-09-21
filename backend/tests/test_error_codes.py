@@ -60,7 +60,7 @@ def _active_session(seeded_config, menu_id: str) -> SessionFile:
         end_time="23:59",
         grace_period_minutes=2,
         created_at=datetime.now(tz=timezone.utc),
-        menu_id=menu_id,
+        menu_ids=[menu_id],
     )
     storage.save_session(session)
     return session
@@ -377,7 +377,7 @@ def test_menu_not_found_on_lookup(client, seeded_config, cpo_headers):
 
 def test_menu_not_found_on_session_create(client, seeded_config, seeded_menu, cpo_headers):
     """Same message, same code — a different status (422, it is form input)."""
-    r = _open_session(client, cpo_headers, menu_id=_UNKNOWN_UUID)
+    r = _open_session(client, cpo_headers, menu_ids=[_UNKNOWN_UUID])
     _assert_error(r, 422, "menu_not_found", "Menu not found")
 
 

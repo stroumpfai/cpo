@@ -31,6 +31,9 @@ export function CPOSettings() {
   const [defaultGracePeriod, setDefaultGracePeriod]           = useState(2);
   const [defaultGracePeriodError, setDefaultGracePeriodError] = useState('');
 
+  const [allowMultipleMenus, setAllowMultipleMenus]           = useState(false);
+  const [allowMultipleMenusError, setAllowMultipleMenusError] = useState('');
+
   const [language, setLanguage]           = useState(BROWSER_LANGUAGE);
   const [languageError, setLanguageError] = useState('');
 
@@ -52,6 +55,7 @@ export function CPOSettings() {
       if (!edited.current.has('teamName'))         setTeamName(cpo.team_name ?? '');
       if (!edited.current.has('memberIdentifier')) setMemberIdentifier(cpo.member_identifier ?? 'name');
       if (!edited.current.has('defaultGracePeriod')) setDefaultGracePeriod(cpo.default_grace_period_minutes ?? 2);
+      if (!edited.current.has('allowMultipleMenus')) setAllowMultipleMenus(Boolean(cpo.allow_multiple_menus));
       // null on the account means "follow my browser"
       if (!edited.current.has('language'))         setLanguage(cpo.language ?? BROWSER_LANGUAGE);
     }).catch(() => {});
@@ -64,6 +68,7 @@ export function CPOSettings() {
     setCurrencyError('');
     setMemberIdentifierError('');
     setDefaultGracePeriodError('');
+    setAllowMultipleMenusError('');
     setLanguageError('');
     setTeamSettingsSuccess('');
 
@@ -73,11 +78,12 @@ export function CPOSettings() {
     setTeamSettingsSaving(true);
     // The language is a personal setting, not a team one, but it shares the
     // single Save button — one batch, one round of field errors.
-    const [nameResult, currencyResult, identifierResult, gracePeriodResult, languageResult] = await Promise.allSettled([
+    const [nameResult, currencyResult, identifierResult, gracePeriodResult, allowMultipleMenusResult, languageResult] = await Promise.allSettled([
       api.patch('/cpo/team-name', { team_name: trimmedName }),
       api.patch('/cpo/currency', { currency: trimmedCurrency }),
       api.patch('/cpo/member-identifier', { member_identifier: memberIdentifier }),
       api.patch('/cpo/default-grace-period', { default_grace_period_minutes: defaultGracePeriod }),
+      api.patch('/cpo/allow-multiple-menus', { allow_multiple_menus: allowMultipleMenus }),
       api.patch('/cpo/language', { language: language || null }),
     ]);
     setTeamSettingsSaving(false);
@@ -86,6 +92,7 @@ export function CPOSettings() {
     if (currencyResult.status === 'rejected') setCurrencyError(translateApiError(currencyResult.reason, t));
     if (identifierResult.status === 'rejected') setMemberIdentifierError(translateApiError(identifierResult.reason, t));
     if (gracePeriodResult.status === 'rejected') setDefaultGracePeriodError(translateApiError(gracePeriodResult.reason, t));
+    if (allowMultipleMenusResult.status === 'rejected') setAllowMultipleMenusError(translateApiError(allowMultipleMenusResult.reason, t));
     if (languageResult.status === 'rejected') {
       setLanguageError(translateApiError(languageResult.reason, t));
     } else {
@@ -97,6 +104,7 @@ export function CPOSettings() {
         && currencyResult.status === 'fulfilled'
         && identifierResult.status === 'fulfilled'
         && gracePeriodResult.status === 'fulfilled'
+        && allowMultipleMenusResult.status === 'fulfilled'
         && languageResult.status === 'fulfilled') {
       setTeamSettingsSuccess(t('settings.saved'));
     }
@@ -245,6 +253,27 @@ export function CPOSettings() {
             </p>
             {defaultGracePeriodError && (
               <div className="alert alert-error text-xs" style={{ marginTop: 6 }}>{defaultGracePeriodError}</div>
+            )}
+          </div>
+          <div className="form-group" style={{ marginTop: 16, marginBottom: 0 }}>
+            <label className="row" style={{ gap: 8, alignItems: 'center', fontWeight: 500 }}>
+              <input
+                type="checkbox"
+                checked={allowMultipleMenus}
+                onChange={e => {
+                  markEdited('allowMultipleMenus');
+                  setAllowMultipleMenus(e.target.checked);
+                  setTeamSettingsSuccess('');
+                  setAllowMultipleMenusError('');
+                }}
+              />
+              {t('settings.allowMultipleMenus')}
+            </label>
+            <p className="text-xs text-soft" style={{ marginTop: 6 }}>
+              {t('settings.allowMultipleMenusHint')}
+            </p>
+            {allowMultipleMenusError && (
+              <div className="alert alert-error text-xs" style={{ marginTop: 6 }}>{allowMultipleMenusError}</div>
             )}
           </div>
         </div>

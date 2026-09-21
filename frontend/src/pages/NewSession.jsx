@@ -64,9 +64,13 @@ export function NewSession() {
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied]       = useState(false);
 
-  // Menus: the session serves exactly one; the default menu is preselected
-  const [menus, setMenus]         = useState(null);   // null = still loading
-  const [menuId, setMenuId]       = useState('');
+  // Menus: single-select unless the team allows multiple; the default menu
+  // is preselected either way.
+  const [menus, setMenus]               = useState(null);   // null = still loading
+  const [menuId, setMenuId]             = useState('');
+  const [selectedMenuIds, setSelectedMenuIds] = useState(new Set());
+  const [allowMultipleMenus, setAllowMultipleMenus] = useState(false);
+  const [menuError, setMenuError]       = useState('');
 
   // Running session (active or upcoming) detected on mount
   const [runningSession, setRunningSession] = useState(null);
@@ -91,11 +95,14 @@ export function NewSession() {
   useEffect(() => {
     api.get('/cpo/me').then(c => {
       setCpo(c);
+      setAllowMultipleMenus(Boolean(c.allow_multiple_menus));
       if (!graceEdited.current) setGrace(c.default_grace_period_minutes ?? 2);
     }).catch(() => {});
     api.get('/cpo/menus').then(list => {
       setMenus(list);
-      setMenuId((list.find(m => m.is_default) ?? list[0])?.id ?? '');
+      const preselected = list.find(m => m.is_default) ?? list[0];
+      setMenuId(preselected?.id ?? '');
+      setSelectedMenuIds(preselected ? new Set([preselected.id]) : new Set());
     }).catch(() => setMenus([]));
     loadSessions();
   }, []);
@@ -127,9 +134,19 @@ export function NewSession() {
     }
   }
 
+  function toggleMenuSelected(id) {
+    setSelectedMenuIds(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+    setMenuError('');
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    setMenuError('');
 
     if (spansMidnight(startTime, endTime)) {
       // Same wording (and key) the backend uses when it rejects the window
@@ -142,6 +159,15 @@ export function NewSession() {
       return;
     }
 
+    if (allowMultipleMenus && selectedMenuIds.size === 0) {
+      setMenuError(t('errors.menu_ids_required'));
+      return;
+    }
+
+    let menuIds = null;
+    if (allowMultipleMenus) menuIds = [...selectedMenuIds];
+    else if (menuId) menuIds = [menuId];
+
     setSubmitting(true);
     try {
       await api.post('/cpo/sessions', {
@@ -149,7 +175,7 @@ export function NewSession() {
         start_time: localHhmmToUtc(date, startTime),
         end_time:   localHhmmToUtc(date, endTime),
         grace_period_minutes: grace,
-        menu_id: menuId || null,
+        menu_ids: menuIds,
       });
       navigate('/dashboard');
     } catch (err) {
@@ -245,23 +271,49 @@ export function NewSession() {
             </div>
           </div>
 
-          {/* Menu served during the session */}
-          <div className="form-group" style={{ marginBottom: 16 }}>
-            <label className="form-label" htmlFor="sess-menu">{t('session.menu')}</label>
-            <select
-              id="sess-menu"
-              className="form-input"
-              value={menuId}
-              onChange={e => setMenuId(e.target.value)}
-              disabled={!menus || menus.length === 0}
-            >
-              {(menus ?? []).map(m => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Menu(s) served during the session */}
+          {allowMultipleMenus ? (
+            <div className="form-group" style={{ marginBottom: 16 }}>
+              <span className="form-label" style={{ display: 'block', marginBottom: 5 }}>
+                {t('session.menusLabel')}
+              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {(menus ?? []).map(m => (
+                  <label key={m.id} className="row" style={{ gap: 8, alignItems: 'center', fontWeight: 400 }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedMenuIds.has(m.id)}
+                      onChange={() => toggleMenuSelected(m.id)}
+                    />
+                    {m.name}
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-soft" style={{ marginTop: 6 }}>
+                {t('session.menusHint')}
+              </p>
+              {menuError && (
+                <div className="alert alert-error text-xs" style={{ marginTop: 6 }}>{menuError}</div>
+              )}
+            </div>
+          ) : (
+            <div className="form-group" style={{ marginBottom: 16 }}>
+              <label className="form-label" htmlFor="sess-menu">{t('session.menu')}</label>
+              <select
+                id="sess-menu"
+                className="form-input"
+                value={menuId}
+                onChange={e => setMenuId(e.target.value)}
+                disabled={!menus || menus.length === 0}
+              >
+                {(menus ?? []).map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Grace period stepper */}
           <div className="row" style={{ gap: 16, marginBottom: 16, alignItems: 'center' }}>

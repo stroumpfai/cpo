@@ -123,7 +123,10 @@ export function TeamOrderPage() {
     if (!pizzaId) { setCartError(t('errors.plateRequired')); return; }
     const pizza = sessionInfo.pizzas.find(p => p.id === pizzaId);
     if (!pizza) return;
-    setCart(c => [...c, { uid: nextUid(), memberName: value, pizzaId: pizza.id, pizzaName: pizza.name, pizzaPrice: pizza.price, comment: comment.trim() || null }]);
+    setCart(c => [...c, {
+      uid: nextUid(), memberName: value, pizzaId: pizza.id, pizzaName: pizza.name,
+      pizzaPrice: pizza.price, menuName: pizza.menu_name, comment: comment.trim() || null,
+    }]);
     setCartError('');
     // The identity stays put — adding a second plate shouldn't mean retyping it.
     setIdValue(value);
@@ -278,6 +281,8 @@ export function TeamOrderPage() {
 
   // Active session — order form
   const pizzas    = sessionInfo.pizzas ?? [];
+  const menus     = sessionInfo.menus ?? [];
+  const multiMenu = menus.length > 1;
   const cartTotal = cart.reduce((s, i) => s + i.pizzaPrice, 0);
   // Emails need far more room than first names.
   const personColWidth = emailMode ? 180 : 90;
@@ -332,11 +337,23 @@ export function TeamOrderPage() {
                   value={pizzaId}
                   onChange={e => { setPizzaId(e.target.value); setCartError(''); }}
                 >
-                  {pizzas.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — {sessionInfo.currency} {p.price.toFixed(2)}
-                    </option>
-                  ))}
+                  {multiMenu ? (
+                    menus.map(m => (
+                      <optgroup key={m.id} label={m.name}>
+                        {pizzas.filter(p => p.menu_id === m.id).map(p => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {sessionInfo.currency} {p.price.toFixed(2)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))
+                  ) : (
+                    pizzas.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} — {sessionInfo.currency} {p.price.toFixed(2)}
+                      </option>
+                    ))
+                  )}
                 </select>
               )}
             </div>
@@ -357,14 +374,18 @@ export function TeamOrderPage() {
 
             <div className="text-sm text-soft">
               {t('order.restaurantMenu')}{' '}
-              {sessionInfo.pizzeria_url ? (
-                <a
-                  href={sessionInfo.pizzeria_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t('order.viewOnline')}
-                </a>
+              {menus.some(m => m.pizzeria_url) ? (
+                menus.map((m, i) => {
+                  const label = multiMenu ? m.name : t('order.viewOnline');
+                  return (
+                    <span key={m.id}>
+                      {i > 0 && ', '}
+                      {m.pizzeria_url
+                        ? <a href={m.pizzeria_url} target="_blank" rel="noopener noreferrer">{label}</a>
+                        : (multiMenu && label)}
+                    </span>
+                  );
+                })
               ) : (
                 <span>—</span>
               )}
@@ -407,6 +428,9 @@ export function TeamOrderPage() {
                   }}>
                     <span style={{ flex: 1 }}>
                       {item.pizzaName}
+                      {multiMenu && item.menuName && (
+                        <span className="text-faint text-xs" style={{ display: 'block' }}>{item.menuName}</span>
+                      )}
                       {item.comment && (
                         <span className="order-comment">{item.comment}</span>
                       )}

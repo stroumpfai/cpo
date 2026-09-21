@@ -36,13 +36,19 @@ def _save_session(
         grace_period_minutes=2,
         created_at=created_at or datetime.now(tz=timezone.utc),
         closed_at=closed_at,
-        menu_id=menu_id,
+        menu_ids=[menu_id] if menu_id else [],
     )
     storage.save_session(session)
     return session
 
 
-def _add_order(cpo_id, session_id, *, member_name="Alice", pizza_name="Margherita", quantity=1):
+def _add_order(
+    cpo_id, session_id, *, member_name="Alice", pizza_name="Margherita", quantity=1,
+    menu_id=None, menu_name=None,
+):
+    """menu_id/menu_name are the order-time snapshot — top_plates/top_people
+    are sourced from these, not from the session's own menu_ids, so tests
+    must pass the same menu_id the session was saved with."""
     order = Order(
         id=new_id(),
         session_id=session_id,
@@ -54,6 +60,8 @@ def _add_order(cpo_id, session_id, *, member_name="Alice", pizza_name="Margherit
         total_price=12.50 * quantity,
         created_at=datetime.now(tz=timezone.utc),
         client_ip="127.0.0.1",
+        menu_id=menu_id,
+        menu_name=menu_name,
     )
     storage.add_orders_to_session(cpo_id, session_id, [order])
     return order
@@ -108,11 +116,11 @@ def test_stats_menu_scoping(client, seeded_config, seeded_menu, cpo_headers):
     menu_b = storage.create_menu(cpo_id, "Menu B")
 
     s_a = _save_session(cpo_id, menu_id=seeded_menu.id)
-    _add_order(cpo_id, s_a.id, member_name="Alice", pizza_name="Margherita")
-    _add_order(cpo_id, s_a.id, member_name="Alice", pizza_name="Margherita")
+    _add_order(cpo_id, s_a.id, member_name="Alice", pizza_name="Margherita", menu_id=seeded_menu.id)
+    _add_order(cpo_id, s_a.id, member_name="Alice", pizza_name="Margherita", menu_id=seeded_menu.id)
 
     s_b = _save_session(cpo_id, menu_id=menu_b.id)
-    _add_order(cpo_id, s_b.id, member_name="Bob", pizza_name="Calzone")
+    _add_order(cpo_id, s_b.id, member_name="Bob", pizza_name="Calzone", menu_id=menu_b.id)
 
     r = client.get("/api/cpo/stats", headers=cpo_headers)
     body = r.json()
@@ -138,7 +146,7 @@ def test_stats_top3_capped_and_alphabetical_tiebreak(client, seeded_config, seed
     cpo_id = seeded_config["cpo_id"]
     s = _save_session(cpo_id, menu_id=seeded_menu.id)
     for name in ["Zeta", "Alpha", "Delta", "Beta"]:
-        _add_order(cpo_id, s.id, member_name="Alice", pizza_name=name, quantity=1)
+        _add_order(cpo_id, s.id, member_name="Alice", pizza_name=name, quantity=1, menu_id=seeded_menu.id)
 
     r = client.get("/api/cpo/stats", headers=cpo_headers)
     menu_stats = next(m for m in r.json()["menus"] if m["menu_id"] == seeded_menu.id)
@@ -152,7 +160,7 @@ def test_stats_deleted_menu_orphaned_orders_counted_in_general_only(
     cpo_id = seeded_config["cpo_id"]
     extra_menu = storage.create_menu(cpo_id, "Temporary menu")
     s = _save_session(cpo_id, menu_id=extra_menu.id)
-    _add_order(cpo_id, s.id, member_name="Carol", pizza_name="Hawaiian")
+    _add_order(cpo_id, s.id, member_name="Carol", pizza_name="Hawaiian", menu_id=extra_menu.id)
 
     assert storage.delete_menu(cpo_id, extra_menu.id) is True
 
@@ -162,7 +170,9 @@ def test_stats_deleted_menu_orphaned_orders_counted_in_general_only(
     assert body["total_sessions"] == 1
     assert body["distinct_members"] == 1
     assert body["distinct_plates"] == 1
-    # but there is no menu entry to attach the breakdown to
+    # the menu itself is gone, so there is no per-menu entry to attach the
+    # breakdown to — even though the order's own menu_id snapshot survives
+    # the deletion (see test_stats_survives_menu_deletion_for_other_menus)
     assert body["menus"] == [] or all(m["menu_id"] != extra_menu.id for m in body["menus"])
 
 
@@ -170,12 +180,99 @@ def test_stats_use_count_counts_sessions_not_orders(client, seeded_config, seede
     cpo_id = seeded_config["cpo_id"]
     s1 = _save_session(cpo_id, menu_id=seeded_menu.id, session_date=date(2020, 1, 1))
     s2 = _save_session(cpo_id, menu_id=seeded_menu.id, session_date=date(2020, 1, 2))
-    _add_order(cpo_id, s1.id, quantity=3)
-    _add_order(cpo_id, s2.id, quantity=5)
+    _add_order(cpo_id, s1.id, quantity=3, menu_id=seeded_menu.id)
+    _add_order(cpo_id, s2.id, quantity=5, menu_id=seeded_menu.id)
 
     r = client.get("/api/cpo/stats", headers=cpo_headers)
     menu_stats = next(m for m in r.json()["menus"] if m["menu_id"] == seeded_menu.id)
     assert menu_stats["use_count"] == 2   # two sessions, not the 8 combined items
+
+
+# ---------------------------------------------------------------------------
+# Multi-menu sessions
+# ---------------------------------------------------------------------------
+
+def test_stats_use_count_counts_session_served_alongside_others(
+    client, seeded_config, seeded_menu, cpo_headers
+):
+    """A menu's use_count includes sessions where it was only one of several
+    menus served — not just sole-menu sessions."""
+    cpo_id = seeded_config["cpo_id"]
+    menu_b = storage.create_menu(cpo_id, "Menu B")
+    session = SessionFile(
+        id=new_id(),
+        team_id=cpo_id,
+        team_name="Engineering",
+        session_date=_PAST,
+        start_time="11:00",
+        end_time="12:00",
+        grace_period_minutes=2,
+        created_at=datetime.now(tz=timezone.utc),
+        menu_ids=[seeded_menu.id, menu_b.id],
+    )
+    storage.save_session(session)
+
+    r = client.get("/api/cpo/stats", headers=cpo_headers)
+    menus_by_id = {m["menu_id"]: m for m in r.json()["menus"]}
+    assert menus_by_id[seeded_menu.id]["use_count"] == 1
+    assert menus_by_id[menu_b.id]["use_count"] == 1
+
+
+def test_stats_no_cross_contamination_between_menus_same_session(
+    client, seeded_config, seeded_menu, cpo_headers
+):
+    """Two menus in one session both selling a same-named pizza must not
+    merge into one count — each menu's top_plates stays its own."""
+    cpo_id = seeded_config["cpo_id"]
+    menu_b = storage.create_menu(cpo_id, "Menu B")
+    session = SessionFile(
+        id=new_id(),
+        team_id=cpo_id,
+        team_name="Engineering",
+        session_date=_PAST,
+        start_time="11:00",
+        end_time="12:00",
+        grace_period_minutes=2,
+        created_at=datetime.now(tz=timezone.utc),
+        menu_ids=[seeded_menu.id, menu_b.id],
+    )
+    storage.save_session(session)
+    _add_order(cpo_id, session.id, member_name="Alice", pizza_name="Margherita", menu_id=seeded_menu.id)
+    _add_order(cpo_id, session.id, member_name="Bob", pizza_name="Margherita", menu_id=menu_b.id)
+
+    r = client.get("/api/cpo/stats", headers=cpo_headers)
+    menus_by_id = {m["menu_id"]: m for m in r.json()["menus"]}
+    assert menus_by_id[seeded_menu.id]["top_plates"] == [{"pizza_name": "Margherita", "count": 1}]
+    assert menus_by_id[menu_b.id]["top_plates"] == [{"pizza_name": "Margherita", "count": 1}]
+
+
+def test_stats_survives_menu_deletion_for_other_menus(client, seeded_config, seeded_menu, cpo_headers):
+    """Deleting one menu that shared a past session with another must not
+    corrupt the surviving menu's historical stats."""
+    cpo_id = seeded_config["cpo_id"]
+    menu_b = storage.create_menu(cpo_id, "Menu B")
+    session = SessionFile(
+        id=new_id(),
+        team_id=cpo_id,
+        team_name="Engineering",
+        session_date=_PAST,
+        start_time="11:00",
+        end_time="12:00",
+        grace_period_minutes=2,
+        created_at=datetime.now(tz=timezone.utc),
+        menu_ids=[seeded_menu.id, menu_b.id],
+    )
+    storage.save_session(session)
+    _add_order(cpo_id, session.id, member_name="Alice", pizza_name="Margherita", menu_id=seeded_menu.id)
+    _add_order(cpo_id, session.id, member_name="Bob", pizza_name="Pad Thai", menu_id=menu_b.id)
+
+    assert storage.delete_menu(cpo_id, menu_b.id) is True
+
+    r = client.get("/api/cpo/stats", headers=cpo_headers)
+    menus_by_id = {m["menu_id"]: m for m in r.json()["menus"]}
+    assert menu_b.id not in menus_by_id
+    assert menus_by_id[seeded_menu.id]["top_plates"] == [{"pizza_name": "Margherita", "count": 1}]
+    assert menus_by_id[seeded_menu.id]["use_count"] == 1
 
 
 def test_stats_requires_cpo(client, seeded_config, admin_headers):

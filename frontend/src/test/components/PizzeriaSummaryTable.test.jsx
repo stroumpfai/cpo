@@ -137,4 +137,41 @@ describe('PizzeriaSummaryTable', () => {
       expect(screen.getByText('extra cheese, no olives (×2)')).toBeInTheDocument();
     });
   });
+
+  describe('grouped by menu', () => {
+    const multiMenuRows = [
+      { menu_id: 'm1', menu_name: 'Default', pizza_name: 'Margherita', count: 1, total_price: 12.5 },
+      { menu_id: 'm1', menu_name: 'Default', pizza_name: 'Diavola', count: 1, total_price: 10.0 },
+      { menu_id: 'm2', menu_name: 'Thai', pizza_name: 'Margherita', count: 1, total_price: 13.0 },
+      { menu_id: 'm2', menu_name: 'Thai', pizza_name: 'Pad Thai', count: 2, total_price: 32.0 },
+    ];
+
+    it('renders a section heading per menu when the summary spans more than one', () => {
+      render(<PizzeriaSummaryTable rows={multiMenuRows} totalOrders={5} totalPrice={67.5} />);
+      expect(screen.getByText('Default')).toBeInTheDocument();
+      expect(screen.getByText('Thai')).toBeInTheDocument();
+    });
+
+    it('does not merge same-named pizzas from different menus into one row', () => {
+      render(<PizzeriaSummaryTable rows={multiMenuRows} totalOrders={5} totalPrice={67.5} />);
+      // Two separate "Margherita" rows exist — one per menu section.
+      expect(screen.getAllByText('Margherita')).toHaveLength(2);
+    });
+
+    it('renders a subtotal per menu section in addition to the grand total', () => {
+      render(<PizzeriaSummaryTable rows={multiMenuRows} totalOrders={5} totalPrice={67.5} />);
+      // Default section: 2 orders, 22.50. Thai section: 3 orders, 45.00. Grand total: 5, 67.50.
+      expect(screen.getByText('22.50')).toBeInTheDocument();
+      expect(screen.getByText('45.00')).toBeInTheDocument();
+      expect(screen.getByText('67.50')).toBeInTheDocument();
+    });
+
+    it('renders one flat table with no section heading for a single-menu summary', () => {
+      const rows = [
+        { menu_id: 'm1', menu_name: 'Default', pizza_name: 'Margherita', count: 3, total_price: 37.5 },
+      ];
+      render(<PizzeriaSummaryTable rows={rows} totalOrders={3} totalPrice={37.5} />);
+      expect(screen.queryByText('Default')).not.toBeInTheDocument();
+    });
+  });
 });

@@ -17,9 +17,10 @@ from config import RATE_LIMIT_SECONDS
 from error_codes import AppError
 from models import (
     Menu,
+    MenuLinkResponse,
     Order,
     OrderItem,
-    PizzaResponse,
+    OrderPizzaResponse,
     SessionFile,
     SessionStatusResponse,
     SubmitOrderResponse,
@@ -135,14 +136,18 @@ def _normalize_member_value(raw: str, mode: str) -> str:
     return result.normalized.lower()
 
 
-def _menu_for_session(team_id: str, session: SessionFile | None) -> Menu | None:
-    """The menu a session serves; falls back to the team's default menu for
-    legacy sessions (menu_id NULL) or after the referenced menu was deleted."""
-    if session is not None and session.menu_id:
-        menu = get_menu(team_id, session.menu_id)
-        if menu is not None:
-            return menu
-    return get_default_menu(team_id)
+def _menus_for_session(team_id: str, session: SessionFile | None) -> list[Menu]:
+    """The menus a session serves; falls back to the team's default menu for
+    legacy sessions (menu_ids empty) or after every referenced menu was
+    deleted. Menus that no longer exist are silently skipped rather than
+    failing the whole lookup — the session keeps serving whichever of its
+    menus are still around."""
+    if session is not None and session.menu_ids:
+        menus = [m for mid in session.menu_ids if (m := get_menu(team_id, mid)) is not None]
+        if menus:
+            return menus
+    default = get_default_menu(team_id)
+    return [default] if default is not None else []
 
 
 # ---------------------------------------------------------------------------
@@ -152,8 +157,10 @@ def _menu_for_session(team_id: str, session: SessionFile | None) -> Menu | None:
 def get_session_status(unique_link: str) -> SessionStatusResponse:
     team, session, sess_status = _resolve_link(unique_link)
 
-    menu = _menu_for_session(team.id, session)
-    pizzeria_url = menu.pizzeria_url if menu else None
+    menus = _menus_for_session(team.id, session)
+    menu_links = [
+        MenuLinkResponse(id=m.id, name=m.name, pizzeria_url=m.pizzeria_url) for m in menus
+    ]
 
     if session is None:
         return SessionStatusResponse(
@@ -162,14 +169,15 @@ def get_session_status(unique_link: str) -> SessionStatusResponse:
             team_name=team.team_name,
             pizzas=[],
             message="No active session",
-            pizzeria_url=pizzeria_url,
+            menus=menu_links,
             currency=team.currency,
             member_identifier=team.member_identifier,
         )
 
     pizzas = [
-        PizzaResponse(id=p.id, name=p.name, price=p.price)
-        for p in (menu.pizzas if menu else [])
+        OrderPizzaResponse(id=p.id, name=p.name, price=p.price, menu_id=m.id, menu_name=m.name)
+        for m in menus
+        for p in m.pizzas
     ]
     message = "Session is closed" if sess_status == "closed" else None
 
@@ -181,7 +189,7 @@ def get_session_status(unique_link: str) -> SessionStatusResponse:
         message=message,
         session_date=str(session.session_date),
         end_time=session.end_time,
-        pizzeria_url=pizzeria_url,
+        menus=menu_links,
         currency=team.currency,
         member_identifier=team.member_identifier,
     )
@@ -226,8 +234,10 @@ def submit_order(
             message="Session is closed",
         )
 
-    menu = _menu_for_session(team.id, session)
-    pizza_map = {p.id: p for p in menu.pizzas} if menu else {}
+    menus = _menus_for_session(team.id, session)
+    # Pool every serving menu's pizzas into one map — pizza ids are per-menu
+    # UUIDs, so no ambiguity even when two menus offer a same-named dish.
+    pizza_map = {p.id: (p, m) for m in menus for p in m.pizzas}
 
     created_at = datetime.now(tz=timezone.utc)
 
@@ -236,14 +246,15 @@ def submit_order(
         # Identity first, so a bad email surfaces as an email error rather than
         # being masked by an unrelated pizza error further down the cart.
         member_name = _normalize_member_value(item.member_name, team.member_identifier)
-        pizza = pizza_map.get(item.pizza_id)
-        if pizza is None:
+        entry = pizza_map.get(item.pizza_id)
+        if entry is None:
             raise AppError(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 code="pizza_not_in_menu",
                 message=f"Pizza '{item.pizza_id}' not found in menu",
                 params={"pizza": item.pizza_id},
             )
+        pizza, menu = entry
         orders.append(Order(
             id=new_id(),
             session_id=session.id,
@@ -255,6 +266,8 @@ def submit_order(
             created_at=created_at,
             client_ip=client_ip,
             comment=item.comment,
+            menu_id=menu.id,
+            menu_name=menu.name,
         ))
 
     # All items validated — persist the whole cart in one transaction

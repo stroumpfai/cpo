@@ -229,4 +229,35 @@ describe('OrdersPerPersonTable', () => {
       expect(screen.queryByText('action')).not.toBeInTheDocument();
     });
   });
+
+  describe('delivery column', () => {
+    it('is hidden when every order came from the same menu', () => {
+      const rows = [
+        makeRow({ order_id: 'o1', menu_name: 'Default' }),
+        makeRow({ order_id: 'o2', menu_name: 'Default' }),
+      ];
+      render(<OrdersPerPersonTable {...defaultProps} rows={rows} />);
+      expect(screen.queryByText('delivery')).not.toBeInTheDocument();
+    });
+
+    it('is shown and lists each menu name when orders span more than one menu', () => {
+      const rows = [
+        makeRow({ order_id: 'o1', menu_name: 'Default' }),
+        makeRow({ order_id: 'o2', pizza_name: 'Pad Thai', menu_name: 'Thai' }),
+      ];
+      render(<OrdersPerPersonTable {...defaultProps} rows={rows} />);
+      expect(screen.getByText('delivery')).toBeInTheDocument();
+      expect(screen.getByText('Default')).toBeInTheDocument();
+      expect(screen.getByText('Thai')).toBeInTheDocument();
+    });
+
+    it('is shown in printMode too when orders span more than one menu', () => {
+      const rows = [
+        makeRow({ order_id: 'o1', menu_name: 'Default' }),
+        makeRow({ order_id: 'o2', pizza_name: 'Pad Thai', menu_name: 'Thai' }),
+      ];
+      render(<OrdersPerPersonTable {...defaultProps} rows={rows} printMode />);
+      expect(screen.getByText('delivery')).toBeInTheDocument();
+    });
+  });
 });

@@ -78,7 +78,7 @@ def test_create_session_valid_times():
         end_time="12:00",
     )
     assert req.grace_period_minutes == 2
-    assert req.menu_id is None   # optional; server falls back to the default menu
+    assert req.menu_ids is None   # optional; server falls back to the default menu
 
 
 def test_create_session_invalid_time_format():

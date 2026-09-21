@@ -158,12 +158,14 @@ export async function seedMenu(baseURL, cpoToken, pizzas, { name = 'Default' } =
  *
  * @param {string} baseURL
  * @param {string} cpoToken
- * @param {{ date: string, startTime: string, endTime: string, gracePeriodMinutes?: number, menuId?: string }} opts
+ * @param {{ date: string, startTime: string, endTime: string, gracePeriodMinutes?: number, menuId?: string, menuIds?: string[] }} opts
  *   date format: "YYYY-MM-DD", time format: "HH:MM".
- *   menuId omitted → the server uses the CPO's default menu.
+ *   menuId/menuIds both omitted → the server uses the CPO's default menu.
+ *   menuIds (several ids) requires the team's allow_multiple_menus setting
+ *   to be on first — see setAllowMultipleMenus below.
  * @returns {Promise<object>} SessionResponse JSON
  */
-export async function seedSession(baseURL, cpoToken, { date, startTime, endTime, gracePeriodMinutes = 2, menuId = null }) {
+export async function seedSession(baseURL, cpoToken, { date, startTime, endTime, gracePeriodMinutes = 2, menuId = null, menuIds = null }) {
   const res = await fetch(`${baseURL}/api/cpo/sessions`, {
     method: 'POST',
     headers: {
@@ -175,13 +177,43 @@ export async function seedSession(baseURL, cpoToken, { date, startTime, endTime,
       start_time: startTime,
       end_time: endTime,
       grace_period_minutes: gracePeriodMinutes,
-      menu_id: menuId,
+      menu_ids: menuIds ?? (menuId ? [menuId] : null),
     }),
   });
 
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`seedSession failed (${res.status}): ${text}`);
+  }
+
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// setAllowMultipleMenus
+// ---------------------------------------------------------------------------
+
+/**
+ * Turns a team's "allow multiple menus per session" setting on or off via
+ * the CPO API — a prerequisite for seedSession's menuIds (plural) option.
+ *
+ * @param {string} baseURL
+ * @param {string} cpoToken
+ * @param {boolean} allow
+ */
+export async function setAllowMultipleMenus(baseURL, cpoToken, allow) {
+  const res = await fetch(`${baseURL}/api/cpo/allow-multiple-menus`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cpoToken}`,
+    },
+    body: JSON.stringify({ allow_multiple_menus: allow }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`setAllowMultipleMenus failed (${res.status}): ${text}`);
   }
 
   return res.json();

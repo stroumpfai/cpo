@@ -67,10 +67,26 @@ def _orders_for_sessions(conn, session_ids: list[str]) -> dict[str, list[Order]]
     return grouped
 
 
-def _session_from_row(row, orders: list[Order]) -> SessionFile:
+def _session_from_row(row, orders: list[Order], menu_ids: list[str]) -> SessionFile:
     data = dict(row._mapping)
     data["orders"] = orders
+    data["menu_ids"] = menu_ids
     return SessionFile.model_validate(data)
+
+
+def _menu_ids_for_sessions(conn, session_ids: list[str]) -> dict[str, list[str]]:
+    """Load each session's menu ids, in the order they were attached."""
+    grouped: dict[str, list[str]] = defaultdict(list)
+    if not session_ids:
+        return grouped
+    rows = conn.execute(
+        select(S.session_menus)
+        .where(S.session_menus.c.session_id.in_(session_ids))
+        .order_by(text("rowid"))
+    )
+    for row in rows:
+        grouped[row.session_id].append(row.menu_id)
+    return grouped
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +341,9 @@ def set_default_menu(team_id: str, menu_id: str) -> bool:
 
 
 def delete_menu(team_id: str, menu_id: str) -> bool:
-    """Delete a menu (pizzas cascade, sessions.menu_id is set to NULL).
+    """Delete a menu (pizzas and session_menus rows cascade; a menu still
+    used by an active/upcoming session is blocked before this is called —
+    see cpo_service.delete_menu).
 
     If the deleted menu was the default, the oldest remaining menu is
     promoted so the one-default invariant holds whenever menus exist.
@@ -367,16 +385,27 @@ def load_session(team_id: str, session_id: str) -> Optional[SessionFile]:
         if row is None:
             return None
         orders = _orders_for_sessions(conn, [session_id])[session_id]
-    return _session_from_row(row, orders)
+        menu_ids = _menu_ids_for_sessions(conn, [session_id])[session_id]
+    return _session_from_row(row, orders, menu_ids)
 
 
 def save_session(session: SessionFile) -> None:
     data = session.model_dump(mode="json")
     order_dicts = data.pop("orders")
+    menu_ids = data.pop("menu_ids")
     with get_engine().begin() as conn:
         conn.execute(_upsert(S.sessions, data))
         for order in order_dicts:
             conn.execute(_upsert(S.orders, order))
+        # Full-replace, like save_menu()'s pizza list: session_menus is small
+        # and this keeps "which menus does this session serve" unambiguous
+        # rather than diffing adds/removes.
+        conn.execute(delete(S.session_menus).where(S.session_menus.c.session_id == session.id))
+        if menu_ids:
+            conn.execute(
+                S.session_menus.insert(),
+                [{"session_id": session.id, "menu_id": mid} for mid in menu_ids],
+            )
 
 
 def list_sessions(team_id: str) -> list[SessionFile]:
@@ -386,8 +415,10 @@ def list_sessions(team_id: str) -> list[SessionFile]:
             .where(S.sessions.c.team_id == team_id)
             .order_by(S.sessions.c.created_at)
         ).all()
-        grouped = _orders_for_sessions(conn, [r.id for r in rows])
-    return [_session_from_row(r, grouped[r.id]) for r in rows]
+        session_ids = [r.id for r in rows]
+        grouped = _orders_for_sessions(conn, session_ids)
+        menu_ids = _menu_ids_for_sessions(conn, session_ids)
+    return [_session_from_row(r, grouped[r.id], menu_ids[r.id]) for r in rows]
 
 
 def list_session_stats() -> list[SessionUsageRow]:
@@ -456,8 +487,13 @@ def get_recent_sessions(
 def get_menu_stats(team_id: str, since: Optional[datetime] = None) -> list[dict]:
     """Per-menu use count + top-3 plates/people, for every menu the team owns.
 
-    Orders whose session lost its menu (deleted menu -> menu_id NULL) are
-    excluded here on purpose; they still count toward get_general_stats().
+    use_count counts sessions that served the menu (via session_menus) even
+    with zero orders. top_plates/top_people are sourced from orders.menu_id —
+    the order-time snapshot — rather than session_menus, so a menu's history
+    stays correct even after it's dropped from a session or deleted entirely
+    (orders whose menu_id snapshot is NULL, written before that column
+    existed, are excluded here on purpose; they still count toward
+    get_general_stats()).
     """
     with get_engine().begin() as conn:
         menu_rows = conn.execute(
@@ -466,30 +502,33 @@ def get_menu_stats(team_id: str, since: Optional[datetime] = None) -> list[dict]
             .order_by(text("rowid"))
         ).all()
 
-        session_filter = [S.sessions.c.team_id == team_id, S.sessions.c.menu_id.is_not(None)]
+        session_filter = [S.sessions.c.team_id == team_id]
         if since is not None:
             session_filter.append(S.sessions.c.created_at >= since.isoformat())
 
+        use_join = S.session_menus.join(S.sessions, S.session_menus.c.session_id == S.sessions.c.id)
         use_counts = dict(
             conn.execute(
-                select(S.sessions.c.menu_id, func.count())
+                select(S.session_menus.c.menu_id, func.count(func.distinct(S.session_menus.c.session_id)))
+                .select_from(use_join)
                 .where(*session_filter)
-                .group_by(S.sessions.c.menu_id)
+                .group_by(S.session_menus.c.menu_id)
             ).all()
         )
 
+        order_filter = [*session_filter, S.orders.c.menu_id.is_not(None)]
         joined = S.orders.join(S.sessions, S.orders.c.session_id == S.sessions.c.id)
         plate_rows = conn.execute(
-            select(S.sessions.c.menu_id, S.orders.c.pizza_name, func.sum(S.orders.c.quantity))
+            select(S.orders.c.menu_id, S.orders.c.pizza_name, func.sum(S.orders.c.quantity))
             .select_from(joined)
-            .where(*session_filter)
-            .group_by(S.sessions.c.menu_id, S.orders.c.pizza_name)
+            .where(*order_filter)
+            .group_by(S.orders.c.menu_id, S.orders.c.pizza_name)
         ).all()
         people_rows = conn.execute(
-            select(S.sessions.c.menu_id, S.orders.c.member_name, func.sum(S.orders.c.quantity))
+            select(S.orders.c.menu_id, S.orders.c.member_name, func.sum(S.orders.c.quantity))
             .select_from(joined)
-            .where(*session_filter)
-            .group_by(S.sessions.c.menu_id, S.orders.c.member_name)
+            .where(*order_filter)
+            .group_by(S.orders.c.menu_id, S.orders.c.member_name)
         ).all()
 
     plate_counts: dict[str, dict[str, int]] = defaultdict(dict)
@@ -568,7 +607,8 @@ def find_session_by_link(unique_link: str) -> Optional[tuple[str, SessionFile]]:
         if row is None:
             return None
         orders = _orders_for_sessions(conn, [row.id])[row.id]
-    return team_row.id, _session_from_row(row, orders)
+        menu_ids = _menu_ids_for_sessions(conn, [row.id])[row.id]
+    return team_row.id, _session_from_row(row, orders, menu_ids)
 
 
 # ---------------------------------------------------------------------------

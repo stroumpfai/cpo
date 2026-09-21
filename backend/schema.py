@@ -56,6 +56,11 @@ teams = Table(
     # Preselects the grace period stepper on the "new session" form so the CPO
     # doesn't have to re-tune it every time; still editable per session.
     Column("default_grace_period_minutes", Integer, nullable=False, server_default="2"),
+    # Off by default: a session serves exactly one menu, picked from a single
+    # <select> (today's behavior, unchanged for every team that never touches
+    # this). On lets a CPO pick several menus/delivery services for one
+    # session — see session_menus below.
+    Column("allow_multiple_menus", Integer, nullable=False, server_default="0"),
     Column("created_at", Text, nullable=False),
 )
 
@@ -126,12 +131,23 @@ sessions = Table(
     Column("grace_period_minutes", Integer, nullable=False, server_default="2"),
     Column("created_at", Text, nullable=False),
     Column("closed_at", Text, nullable=True),
-    # SET NULL so closed-session history never pins a menu; active/upcoming
-    # sessions are protected by a service-level check instead (status is
-    # computed from times, never stored, so it cannot be a constraint).
-    Column("menu_id", Text, ForeignKey("menus.id", ondelete="SET NULL"), nullable=True),
     CheckConstraint("grace_period_minutes >= 0", name="ck_sessions_grace_min"),
     Index("ix_sessions_team_created", "team_id", "created_at"),
+)
+
+# The menus a session serves — one row per session per menu. A single-menu
+# session (the common case) just has one row; there is no separate "primary"
+# column, so the code path is identical whether a session serves one menu or
+# several. CASCADE on both FKs: deleting a session drops its rows, and a menu
+# in active/upcoming use is already blocked at the service layer, so by the
+# time a menu delete reaches the DB it's safe to drop the join rows too —
+# history lives on via orders.menu_id/menu_name (see below), not here.
+session_menus = Table(
+    "session_menus",
+    metadata,
+    Column("session_id", Text, ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True),
+    Column("menu_id", Text, ForeignKey("menus.id", ondelete="CASCADE"), primary_key=True),
+    Index("ix_session_menus_menu", "menu_id"),
 )
 
 orders = Table(
@@ -149,6 +165,11 @@ orders = Table(
     Column("client_ip", Text, nullable=False),
     Column("comment", Text, nullable=True),
     Column("received", Integer, nullable=False, server_default="0"),
+    # Order-time snapshots, like pizza_id/pizza_name/pizza_price above — no FK,
+    # so they survive the menu being renamed or deleted later. NULL only for
+    # rows written before this column existed and never re-resolved.
+    Column("menu_id", Text, nullable=True),
+    Column("menu_name", Text, nullable=True),
     CheckConstraint("quantity >= 1", name="ck_orders_quantity_min"),
     Index("ix_orders_session", "session_id"),
 )
