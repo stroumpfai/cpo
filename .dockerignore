@@ -1,0 +1,47 @@
+# Build context for the single-container image. The Dockerfile only needs
+# backend/requirements.txt (stage 1) and backend/ (stage 2) — and backend/dist,
+# the frontend bundle `npm run build` writes there, which must NOT be excluded.
+
+# Virtualenvs — backend/venv alone was ~99 MB of the published image, shadowing
+# the site-packages installed in the builder stage.
+**/venv/
+**/.venv/
+
+# Python build/test artefacts
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.coverage
+**/.coveragerc
+**/.mypy_cache/
+**/.ruff_cache/
+
+# Tests and dev-only dependencies: never imported by the running app
+backend/tests/
+backend/pytest.ini
+backend/requirements-dev.txt
+**/test-results/
+**/playwright-report/
+
+# Frontend sources — only the built bundle in backend/dist ships
+frontend/
+node_modules/
+
+# Repo material with no place in the image
+.git/
+.github/
+.gitignore
+scripts/
+spec/
+design/
+*.md
+docker-compose.yml
+Dockerfile
+.dockerignore
+
+# Local runtime state and secrets
+.env
+.env.*
+!.env.example
+data/
+config/
