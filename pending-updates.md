@@ -13,7 +13,6 @@ when touching those packages again. The full story of each upgrade is in `git lo
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| pysonar (dev) | 1.7.0.5143 | 1.11.0.6012 | Dev tool only (`scripts/sonar.sh`) |
 | react-router-dom → react-router | 7.18.8 | react-router 8.x | `react-router-dom` stops at 7.x and is now only a re-export of `react-router`. Moving means a mechanical import rename (~17 files). Not urgent while 7.x still gets security fixes |
 
 **Related, not a dependency bump:** E2E `ordering.spec.js` Scenario 8 builds its "valid"
@@ -35,6 +34,11 @@ is now 3.14.11 too, installed per-user with uv (no sudo needed):
 `uv python install 3.14.11 && uv venv --python 3.14.11 --seed venv && venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt`.
 If uv says no download exists for a new patch release, run `uv self update` first — each uv
 release carries its own list of Python builds.
+
+**pysonar 1.7 → 1.11 (2026-12-17).** Dev tool only. The flags `scripts/sonar.sh` passes
+(`--sonar-host-url`, `--sonar-token`, `--sonar-project-key`) are unchanged. Since 1.9 a
+scan writes to `.scannerwork/` (now gitignored). Not verified against a live server — the
+local SonarQube was down at upgrade time; run `bash scripts/sonar.sh` once to confirm.
 
 **jsdom 31 + jest-dom 8 (2026-12-17).** jest-dom 8 only drops vitest < 5 support, so it
 must follow the vitest upgrade. jsdom 31 swaps its canvas backend (`@napi-rs/canvas`) and

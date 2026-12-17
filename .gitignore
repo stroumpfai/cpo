@@ -44,6 +44,7 @@ htmlcov/
 coverage.xml
 frontend/coverage/
 frontend/.vitest/
+.scannerwork/
 test-results/
 
 # Tooling output

@@ -2,4 +2,4 @@
 # Install with:  pip install -r requirements-dev.txt
 -r requirements.txt
 
-pysonar==1.7.0.5143
+pysonar==1.11.0.6012
