@@ -13,7 +13,6 @@ when touching those packages again. The full story of each upgrade is in `git lo
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| httpx → httpx2 | 0.28.1 | 0.29.0 | Test-only. starlette now warns `Using httpx with starlette.testclient is deprecated; install httpx2 instead`. Decide the httpx 0.29 bump and the httpx2 switch together, before a starlette release drops httpx |
 | i18next + react-i18next | 26.7.2 / 17.1.13 | 27 / 18 | Upgrade as a pair; touches `frontend/src/i18n/`; the locale parity test is the safety net |
 | vitest + @vitest/coverage-v8 | 4.1.12 | 5.1.2 | Keep both on the exact same version (coverage-v8 peer-pins vitest) |
 | jsdom | 29.1.1 | 31.3.0 | Vitest test environment |
@@ -26,6 +25,11 @@ session from `start = now`, `end = now + 2h` on today's date, so within ~2h of m
 the end time is earlier in the day than the start and the backend rightly rejects it.
 Test-side date-math bug; fails only late in the evening.
 
+**Related, not a dependency bump:** test-only packages (`httpx2`, `pytest`,
+`pytest-asyncio`, `pytest-cov`) sit in `backend/requirements.txt`, which the Dockerfile
+installs, so they ship in the production image. Moving them to `requirements-dev.txt` would
+slim the image; README/CLAUDE.md setup steps would then need to install the dev file.
+
 ---
 
 ## Done — details worth keeping
@@ -35,6 +39,13 @@ is now 3.14.11 too, installed per-user with uv (no sudo needed):
 `uv python install 3.14.11 && uv venv --python 3.14.11 --seed venv && venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt`.
 If uv says no download exists for a new patch release, run `uv self update` first — each uv
 release carries its own list of Python builds.
+
+**httpx → httpx2 2.18.1 (2026-12-17).** Nothing imports httpx directly; only
+`fastapi.testclient` (starlette's `TestClient`) uses it, and starlette picks `httpx2`
+automatically when it is installed, falling back to `httpx` with a deprecation warning.
+`httpx` is removed from the requirements entirely — when upgrading an existing venv,
+`pip uninstall httpx httpcore` so the tests can't fall back to it unnoticed. The backend
+suite now runs clean under `pytest -W error`.
 
 **SQLAlchemy 2.0 → 2.1.10 (2026-12-17).** The app is Core-only on SQLite, so the ORM,
 PostgreSQL, MSSQL and Oracle changes don't apply, and none of the changed Core APIs
