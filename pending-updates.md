@@ -13,8 +13,6 @@ when touching those packages again. The full story of each upgrade is in `git lo
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| jsdom | 29.1.1 | 31.3.0 | Vitest test environment |
-| @testing-library/jest-dom | 7.0.1 | 8.0.0 | |
 | pysonar (dev) | 1.7.0.5143 | 1.11.0.6012 | Dev tool only (`scripts/sonar.sh`) |
 | react-router-dom → react-router | 7.18.8 | react-router 8.x | `react-router-dom` stops at 7.x and is now only a re-export of `react-router`. Moving means a mechanical import rename (~17 files). Not urgent while 7.x still gets security fixes |
 
@@ -37,6 +35,13 @@ is now 3.14.11 too, installed per-user with uv (no sudo needed):
 `uv python install 3.14.11 && uv venv --python 3.14.11 --seed venv && venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt`.
 If uv says no download exists for a new patch release, run `uv self update` first — each uv
 release carries its own list of Python builds.
+
+**jsdom 31 + jest-dom 8 (2026-12-17).** jest-dom 8 only drops vitest < 5 support, so it
+must follow the vitest upgrade. jsdom 31 swaps its canvas backend (`@napi-rs/canvas`) and
+its CSS engine; neither matters today (no canvas, no `toBeVisible`/`toHaveStyle`), but
+a future test relying on computed styles runs on the new engine. jsdom 30+ needs Node
+`^22.22.2 || ^24.15.0 || >=26` (CLAUDE.md updated). jsdom 31.1 added a native
+`window.matchMedia()`, so a test no longer needs to stub it.
 
 **vitest 5 + @vitest/coverage-v8 5 (2026-12-17).** Keep the two on the exact same
 version (coverage-v8 peer-pins vitest). Behavior changes to keep in mind when writing tests:
