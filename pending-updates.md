@@ -13,7 +13,6 @@ when touching those packages again. The full story of each upgrade is in `git lo
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| SQLAlchemy | 2.0.51 | 2.1.10 | Core-only + SQLite, so most of 2.1 (ORM, PostgreSQL, MSSQL, Oracle) does not apply |
 | httpx → httpx2 | 0.28.1 | 0.29.0 | Test-only. starlette now warns `Using httpx with starlette.testclient is deprecated; install httpx2 instead`. Decide the httpx 0.29 bump and the httpx2 switch together, before a starlette release drops httpx |
 | i18next + react-i18next | 26.7.2 / 17.1.13 | 27 / 18 | Upgrade as a pair; touches `frontend/src/i18n/`; the locale parity test is the safety net |
 | vitest + @vitest/coverage-v8 | 4.1.12 | 5.1.2 | Keep both on the exact same version (coverage-v8 peer-pins vitest) |
@@ -36,6 +35,16 @@ is now 3.14.11 too, installed per-user with uv (no sudo needed):
 `uv python install 3.14.11 && uv venv --python 3.14.11 --seed venv && venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt`.
 If uv says no download exists for a new patch release, run `uv self update` first — each uv
 release carries its own list of Python builds.
+
+**SQLAlchemy 2.0 → 2.1.10 (2026-12-17).** The app is Core-only on SQLite, so the ORM,
+PostgreSQL, MSSQL and Oracle changes don't apply, and none of the changed Core APIs
+(`params()`, `filter_by()`, `cast()` of float literals, async engines) are used. Two things
+to know: greenlet is no longer installed by default (fine — no async engine); and the
+database part of a URL is now percent-decoded, so a `DATABASE_PATH` containing `%` would
+open a different file than under 2.0 (`db.py` and `migrations/env.py` build
+`sqlite:///{DATABASE_PATH}` by string). Verified with SQLAlchemy warnings as errors, fresh
+and existing-database `alembic upgrade head` + `alembic check`, and the image serving a
+copy of real data.
 
 **FastAPI 0.140 → 0.168.1 (2026-12-17).** The only breaking change that touches this app
 is 0.151 (JSON `null` is now distinguished from an omitted field). `UpdateMenuRequest`
