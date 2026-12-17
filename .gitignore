@@ -42,6 +42,8 @@ Thumbs.db
 .coverage
 htmlcov/
 coverage.xml
+frontend/coverage/
+frontend/.vitest/
 test-results/
 
 # Tooling output

@@ -13,7 +13,6 @@ when touching those packages again. The full story of each upgrade is in `git lo
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| vitest + @vitest/coverage-v8 | 4.1.12 | 5.1.2 | Keep both on the exact same version (coverage-v8 peer-pins vitest) |
 | jsdom | 29.1.1 | 31.3.0 | Vitest test environment |
 | @testing-library/jest-dom | 7.0.1 | 8.0.0 | |
 | pysonar (dev) | 1.7.0.5143 | 1.11.0.6012 | Dev tool only (`scripts/sonar.sh`) |
@@ -38,6 +37,14 @@ is now 3.14.11 too, installed per-user with uv (no sudo needed):
 `uv python install 3.14.11 && uv venv --python 3.14.11 --seed venv && venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt`.
 If uv says no download exists for a new patch release, run `uv self update` first — each uv
 release carries its own list of Python builds.
+
+**vitest 5 + @vitest/coverage-v8 5 (2026-12-17).** Keep the two on the exact same
+version (coverage-v8 peer-pins vitest). Behavior changes to keep in mind when writing tests:
+`clearMocks` is on by default (call history resets before each test, implementations stay),
+`vi.mock`/`vi.hoisted` must be at a file's top level (nested calls now throw), and an
+unawaited `expect(...).resolves/rejects` fails the test. None of these patterns existed
+here, so no test changed. Reports now go to `.vitest/`; coverage still goes to
+`frontend/coverage/` — both are gitignored.
 
 **i18next 27 + react-i18next 18 (2026-12-17).** Both need Node 22+ (CLAUDE.md updated;
 the Docker image doesn't build the frontend). Most 27.0 default changes were already
