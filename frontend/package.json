@@ -12,11 +12,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "i18next": "^26.7.2",
+    "i18next": "^27.2.13",
     "prop-types": "^15.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-i18next": "^17.1.13",
+    "react-i18next": "^18.0.3",
     "react-router-dom": "^7.18.8"
   },
   "devDependencies": {

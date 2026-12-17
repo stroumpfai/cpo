@@ -93,7 +93,7 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 
 ### Prerequisites
 - Python 3.14+
-- Node.js 18+ (if building frontend separately)
+- Node.js 22+ (if building frontend separately; i18next 27 and react-i18next 18 require it)
 - Docker (for containerization)
 
 ### Backend Setup

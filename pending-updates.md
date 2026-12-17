@@ -13,7 +13,6 @@ when touching those packages again. The full story of each upgrade is in `git lo
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| i18next + react-i18next | 26.7.2 / 17.1.13 | 27 / 18 | Upgrade as a pair; touches `frontend/src/i18n/`; the locale parity test is the safety net |
 | vitest + @vitest/coverage-v8 | 4.1.12 | 5.1.2 | Keep both on the exact same version (coverage-v8 peer-pins vitest) |
 | jsdom | 29.1.1 | 31.3.0 | Vitest test environment |
 | @testing-library/jest-dom | 7.0.1 | 8.0.0 | |
@@ -39,6 +38,14 @@ is now 3.14.11 too, installed per-user with uv (no sudo needed):
 `uv python install 3.14.11 && uv venv --python 3.14.11 --seed venv && venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt`.
 If uv says no download exists for a new patch release, run `uv self update` first — each uv
 release carries its own list of Python builds.
+
+**i18next 27 + react-i18next 18 (2026-12-17).** Both need Node 22+ (CLAUDE.md updated;
+the Docker image doesn't build the frontend). Most 27.0 default changes were already
+overridden here: `fallbackLng: 'en'`, `escapeValue: false`, canonical tags, and the parity
+test forbids empty values (27 treats `''` as missing). `translateApiError` relies on
+`t(key, { defaultValue: '' })` returning `''` for an unknown code — 27 keeps that
+explicitly. react-i18next 18's `Trans` always decodes HTML entities; its one use
+(`session.cutoffNote`, a time value) is unaffected.
 
 **httpx → httpx2 2.18.1 (2026-12-17).** Nothing imports httpx directly; only
 `fastapi.testclient` (starlette's `TestClient`) uses it, and starlette picks `httpx2`
