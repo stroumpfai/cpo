@@ -170,13 +170,32 @@ version so a fresh install cannot resolve back to a vulnerable release.
 
 ---
 
-## 8. Remaining major / risky upgrades — OPEN (as of 2026-12-17)
+## 8. FastAPI 0.140.0 → 0.168.1 — DONE (2026-12-17)
+
+The breaking changes in range (0.143–0.162) were reviewed against the code:
+- 0.147/0.149/0.150/0.162 (form fields, empty form scalars, file inputs) and 0.155
+  (`**extra` request params): no `Form`/`File`/`UploadFile` anywhere in the backend — n/a.
+- 0.146 (`root_path` deprecated) and 0.143 (OpenTelemetry exporter now opt-in): neither
+  used. FastAPI now depends on `opentelemetry-api`, which is installed but inert.
+- 0.151 (JSON `null` distinguished from an omitted body value): the one that matters here.
+  `UpdateMenuRequest` relies on `model_fields_set` (omitted `pizzeria_url` = keep, `null` =
+  clear), and `language: null` means "follow the browser". Existing tests cover all of these
+  (`test_update_menu_url_omitted_keeps_value`, `test_update_menu_url_null_clears`, the
+  `language: None` PATCH tests, `test_import_clears_pizzeria_url`) and still pass.
+- 0.162.6 dropped Python 3.10 — irrelevant (3.12 local, 3.14 in Docker).
+
+**Verified:** pytest 547/547 (no new warnings), Playwright 24 passed / 1 skipped, and a
+`docker build` on `python:3.14-slim` (3.14.11) starts cleanly and serves the SPA, 404s and
+401s as expected.
+
+---
+
+## 9. Remaining major / risky upgrades — OPEN (as of 2026-12-17)
 
 Each wants its own session with the full test suites.
 
 | Package | Current | Latest | Notes |
 |---|---|---|---|
-| fastapi | 0.140.0 | 0.168.1 | 0.x — 28 minors of possible breaking changes; requires `starlette>=1.6.0` (already satisfied by the 1.10.0 pin) |
 | SQLAlchemy | 2.0.51 | 2.1.10 | 2.1 has behavior changes; review `storage.py` and the Alembic migrations |
 | httpx | 0.28.1 | 0.29.0 | Test-only; decide together with the starlette `httpx2` deprecation above |
 | i18next + react-i18next | 26 / 17 | 27 / 18 | Upgrade as a pair; touches `frontend/src/i18n/` |
