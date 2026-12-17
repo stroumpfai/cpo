@@ -134,3 +134,55 @@ be installed non-interactively. To finish:
    `sudo apt install python3.14-venv` or equivalent)
 2. Recreate the venv: `python3.14 -m venv venv && pip install -r backend/requirements.txt -r backend/requirements-dev.txt`
 3. Run the full test suite to confirm parity with the Docker image
+
+---
+
+## 7. Security + patch/minor sweep — DONE (2026-12-17)
+
+**Security fixes:**
+- `PyJWT` 2.13.0 → 2.15.1: 15 advisories (fixed in 2.14.0/2.15.0). Most target JWK/PEM
+  handling, which the app does not use, but the RecursionError DoS ones hit plain
+  `jwt.decode()` (`backend/security.py`) on every authenticated request.
+- `starlette` now pinned explicitly at 1.10.0 in `backend/requirements.txt`. FastAPI 0.140
+  only sets a floor (`>=0.46.0`), so the local venv had sat on 1.2.0 with two advisories
+  (fixed in 1.3.0/1.3.1) — including `request.form()` limits being ignored.
+- `react-router-dom` 7.18.1 → 7.18.8: **corrects the note in §4** — a patched 7.x release
+  now exists and clears all seven react-router advisories; `npm audit` is at 0.
+- `npm audit fix` cleared the dev/build-only advisories (vite/launch-editor, vitest mocker,
+  undici, nanoid, source-map-js, semver).
+
+**Patch/minor bumps:** backend uvicorn 0.58.0, pydantic 2.14.4, bcrypt 5.1.0,
+python-multipart 0.0.34, alembic 1.20.1, pytest 9.2.0, pytest-asyncio 1.5.0. Frontend
+`npm update` within the existing caret ranges (react 19.3.1, vite 8.4.4, plugin-react
+6.3.1, vitest 4.1.12, i18next 26.7.2, react-i18next 17.1.13, Playwright 1.66 — browser
+re-download needed, revision 1259), and every `package.json` floor raised to the installed
+version so a fresh install cannot resolve back to a vulnerable release.
+
+**Verified:** pytest 547/547, Vitest 341/341, `npm run build`, Playwright 24 passed /
+1 skipped (SSE scenario, skipped as before).
+
+**New warnings to clean up later (not failures):**
+- `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated;
+  install httpx2 instead` — the test client will need `httpx2` before a future starlette
+  drops httpx support. Ties into the httpx item below.
+- `PytestRemovedIn10Warning` from anyio's pytest plugin importing `CallSpec2` — upstream
+  (anyio), goes away with a newer anyio; harmless until pytest 10.
+
+---
+
+## 8. Remaining major / risky upgrades — OPEN (as of 2026-12-17)
+
+Each wants its own session with the full test suites.
+
+| Package | Current | Latest | Notes |
+|---|---|---|---|
+| fastapi | 0.140.0 | 0.168.1 | 0.x — 28 minors of possible breaking changes; requires `starlette>=1.6.0` (already satisfied by the 1.10.0 pin) |
+| SQLAlchemy | 2.0.51 | 2.1.10 | 2.1 has behavior changes; review `storage.py` and the Alembic migrations |
+| httpx | 0.28.1 | 0.29.0 | Test-only; decide together with the starlette `httpx2` deprecation above |
+| i18next + react-i18next | 26 / 17 | 27 / 18 | Upgrade as a pair; touches `frontend/src/i18n/` |
+| vitest + @vitest/coverage-v8 | 4.1.12 | 5.1.2 | Keep the two at the same version |
+| jsdom | 29.1.1 | 31.3.0 | Vitest test environment |
+| @testing-library/jest-dom | 7.0.1 | 8.0.0 | |
+| pysonar (dev) | 1.7.0.5143 | 1.11.0.6012 | Dev tool only |
+
+Python 3.14 in the local venv (§6) is still open as well.
