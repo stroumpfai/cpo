@@ -5,6 +5,7 @@ from typing import AsyncGenerator
 
 from fastapi import status
 
+import login_guard
 from error_codes import AppError
 from models import (
     CPOResponse,
@@ -148,15 +149,29 @@ def update_language(cpo_id: str, language: str | None) -> CPORecord:
     return cpo
 
 
-def change_password(cpo_id: str, current_password: str, new_password: str) -> None:
-    cfg = load_config()
-    cpo = _find_cpo(cfg, cpo_id)
+def require_own_password(cpo_id: str, current_password: str) -> CPORecord:
+    """Check the logged-in CPO's own password before a sensitive action.
+
+    A valid session alone is not enough to change a password or to take over
+    or remove a teammate: an unattended browser or a stolen cookie would do.
+    Failures count against the account's limit (login_guard), so this cannot
+    be used to guess the password past the login form's limit.
+    """
+    cpo = _find_cpo(load_config(), cpo_id)
+    login_guard.check(cpo.username)
     if not verify_password(current_password, cpo.password_hash):
+        login_guard.record_failure(cpo.username)
         raise AppError(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="current_password_incorrect",
             message="Current password is incorrect.",
         )
+    login_guard.clear(cpo.username)
+    return cpo
+
+
+def change_password(cpo_id: str, current_password: str, new_password: str) -> None:
+    cpo = require_own_password(cpo_id, current_password)
     validate_password(new_password, cpo.username)
     # expected_hash: only applies while the password just verified is still
     # the stored one — a reset that landed in between is not overwritten.

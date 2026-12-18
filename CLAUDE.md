@@ -68,6 +68,7 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 
 ### Security
 - **Rate limiting**: Max 1 order submission per IP per 5 seconds (HTTP 429 if exceeded)
+- **Login limits**: 5 attempts per IP per minute, plus 10 *failed* password checks per account per 15 minutes regardless of IP (`backend/login_guard.py`). The account limit covers every password check — login, both change-password endpoints, and the own-password confirmation on teammate reset/removal — and answers 429 `too_many_logins` even for the right password and for unknown usernames. A password reset by an admin or teammate lifts it
 - **IP tracking**: CPO sees client IP in order summary (identifies coordinated spam)
 - **Session link**: Random alphanumeric 16+ chars, unique per team (prevents guessing)
 - **Password hashing**: bcrypt, minimum 10 rounds
@@ -123,7 +124,7 @@ npm run build    # Production bundle
 
 ### Configuration
 - **config.json** format: See `spec/specification.md` §11.3 (legacy bootstrap; storage is SQLite now)
-- **Environment**: `JWT_SECRET` is required — the app refuses to start without it. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
+- **Environment**: `JWT_SECRET` is required — the app refuses to start without it. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
 
 ## Directory Structure (Expected)
 
@@ -167,7 +168,7 @@ cpo/
 | `/dashboard/new-session` | NewSession | CPO JWT | Create session: date, start time, end time, grace period (2 min default), menu dropdown (default menu preselected; blocked with no menus) |
 | `/dashboard/menus` | Menus | CPO JWT | Manage menus: create/rename/delete/set-default; per-menu item editor (add/edit/delete items, website URL, export/import). `/dashboard/pizzas` redirects here |
 | `/dashboard/stats` | CPOStats | CPO JWT | Team statistics: last 5 sessions (any status) with item counts, per-menu top 3 plates/people, general totals (sessions, distinct members/plates, per-menu use count), "Reset counters" action |
-| `/dashboard/team` | TeamMembers | CPO JWT | Self-service peer management: list teammates (own row marked "you"), reset a teammate's password, remove a teammate or leave (blocked when only one remains), generate/copy/revoke invite links |
+| `/dashboard/team` | TeamMembers | CPO JWT | Self-service peer management: list teammates (own row marked "you"), reset a teammate's password, remove a teammate or leave (blocked when only one remains) — both ask for the acting CPO's own password inline, generate/copy/revoke invite links |
 | `/dashboard/settings` | CPOSettings | CPO JWT | Team settings (name, currency, member identifier) and a personal "Your preferences" card holding the UI language; separate "Change password" form (that one signs you out, the settings above do not) |
 | `/orders/:link` | TeamOrderPage | none | Team member: enter name **or email** (per the team's `member_identifier`), pick pizza, add to cart, submit; the value is remembered in localStorage per team link, with a "not you? clear" link; shows session status; language switcher in the header |
 | `/join/:token` | JoinPage | none | Invite redemption: shows the inviting team's name, then username/email/password signup; on success the new CPO is auto-logged-in and lands on `/dashboard`. 404 view for an unknown, expired or already-used token |
@@ -192,7 +193,7 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 
 **CPO endpoints** (authenticated)
 - `GET /api/cpo/me` — Current CPO login joined with its team (`team_id`, `team_name`, `unique_link`, `currency`, `member_identifier`, `allow_multiple_menus`, `language`)
-- `GET /api/cpo/team-members` — teammates (own row flagged `is_self`); `DELETE /api/cpo/team-members/{id}` — remove one (409 on the team's last member); `POST /api/cpo/team-members/{id}/reset-password` — peer reset
+- `GET /api/cpo/team-members` — teammates (own row flagged `is_self`); `DELETE /api/cpo/team-members/{id}` — remove one (409 on the team's last member; JSON body `{current_password}`); `POST /api/cpo/team-members/{id}/reset-password` — peer reset (`{current_password, new_password}`). `current_password` is the caller's own; wrong → 401 `current_password_incorrect`
 - `GET/POST /api/cpo/team-invites`, `DELETE /api/cpo/team-invites/{id}` — create/list/revoke invite links (list shows pending only: unused and unexpired)
 - `PATCH /api/cpo/team-name`, `PATCH /api/cpo/currency` — team settings
 - `PATCH /api/cpo/member-identifier` — what the public form asks members for (`"name" | "email"`; 422 on any other value)
@@ -236,6 +237,8 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 15. **Multi-menu sessions: one join table, one code path, opt-in by default**: `sessions.menu_id` (a single FK) was replaced outright by `session_menus` (session_id, menu_id), used uniformly whether a session serves one menu or several — a single-menu session just gets one row, so there is no separate code path for the common case. The team-level `allow_multiple_menus` setting (default off) only gates how many ids `POST /cpo/sessions` will accept; it doesn't change how sessions are stored or read. `orders.menu_id`/`menu_name` are an order-time snapshot (no FK, like `pizza_name`/`pizza_price`) so per-menu stats and the pizzeria summary's per-menu split stay correct even after a menu is renamed or deleted — `session_menus` itself is only consulted for "which menus does this session currently offer" (submission-time validity, the "menu in use" 409 check, and per-menu `use_count`), never for historical aggregation
 
 16. **Account writes are single-row, never a config snapshot**: `load_config()` is fine for reading, but every change to `admins`/`teams`/`cpos` goes through a targeted storage function (`set_cpo_password`, `set_admin_password`, `insert_team_with_cpo`, `set_cpo_email`, `delete_cpo`, `delete_team_member`, `delete_admin`, `redeem_invite`, `update_*_fields`). `save_config()` writes back every account and deletes what its snapshot lacks, so a request holding a stale snapshot (password hashing keeps it stale for hundreds of milliseconds) used to revert other requests' password changes and delete teams created meanwhile; it now exists only to seed tests, and `tests/test_account_writes.py` fails if a service or router references it. Password changes bump `token_version` in SQL, "keep at least one" guards live inside the DELETE statement, and duplicates that slip past the service pre-checks surface as `storage.AccountConflict` → 409
+
+17. **Sensitive peer actions re-ask for the password; a wrong one is a 401 that does not sign you out**: resetting or removing a teammate (or leaving) requires the acting CPO's own `current_password`, checked by `cpo_service.require_own_password` — the peer model (#11) stays, but a signed-in browser alone can no longer take over a team. The failure is 401 `current_password_incorrect`, same as change-password; `frontend/src/api.js` treats every other 401 as an expired session (clear auth, go to `/login`) and lets this one through to the form that asked. Admin-side resets are not re-confirmed
 
 ## Common Development Commands
 

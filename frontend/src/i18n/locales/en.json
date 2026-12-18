@@ -355,6 +355,8 @@
     "leave": "✕ leave",
     "leaveConfirm": "Leave this team? You will be logged out and lose access immediately.",
     "noInvites": "No pending invite links.",
+    "ownPassword": "Your password",
+    "ownPasswordHint": "Enter your own password to confirm.",
     "passwordPlaceholder": "Min 8 chars — not common, not username",
     "remove": "✕ remove",
     "removeConfirm": "Remove \"{{username}}\" from the team?",

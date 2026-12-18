@@ -3,6 +3,7 @@ import time
 
 from fastapi import APIRouter, Request, Response, status
 
+import login_guard
 from config import COOKIE_SECURE, JWT_EXPIRY_DAYS
 from error_codes import AppError
 from models import LoginRequest, LoginResponse
@@ -33,8 +34,9 @@ _login_attempts: dict[str, list[float]] = {}
 
 
 def clear_login_attempts() -> None:
-    """Reset in-process login rate limit store (for tests)."""
+    """Reset the in-process login limits, per IP and per account (for tests)."""
     _login_attempts.clear()
+    login_guard.reset()
 
 
 def _check_login_rate_limit(ip: str) -> None:
@@ -69,6 +71,8 @@ def _set_auth_cookie(response: Response, token: str) -> None:
 @router.post("/login", response_model=LoginResponse)
 def login(body: LoginRequest, request: Request, response: Response):
     _check_login_rate_limit(request.client.host if request.client else "unknown")
+    # Per account, whatever address the attempts come from — see login_guard.
+    login_guard.check(body.username)
     cfg = load_config()
 
     # Admins take precedence over CPOs on username collision (creation rejects
@@ -79,11 +83,13 @@ def login(body: LoginRequest, request: Request, response: Response):
     account = admin or cpo
     hash_to_check = account.password_hash if account else _dummy_hash()
     if not verify_password(body.password, hash_to_check) or account is None:
+        login_guard.record_failure(body.username)
         raise AppError(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="invalid_credentials",
             message="Invalid credentials",
         )
+    login_guard.clear(body.username)
 
     if admin is not None:
         token = create_token(user_id=str(admin.id), role="admin", version=admin.token_version)

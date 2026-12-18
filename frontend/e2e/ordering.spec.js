@@ -704,3 +704,54 @@ test.describe('Scenario 15 — Multi-menu sessions', () => {
     await expect(page.locator('.alert-error')).toContainText(/active or upcoming session/i);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Scenario 17 — Removing a teammate asks for the CPO's own password
+// ---------------------------------------------------------------------------
+
+test.describe('Scenario 17 — Teammate removal needs the own password', () => {
+  test.beforeEach(() => resetTestData());
+
+  test('a wrong password removes nobody and keeps the session; the right one removes', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    await seedCpo(BASE_URL, adminToken, TEST_CPO);
+    const cpoToken = await apiLogin(BASE_URL, TEST_CPO.username, TEST_CPO.password);
+
+    // A teammate joins through an invite link
+    const inviteRes = await fetch(`${BASE_URL}/api/cpo/team-invites`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cpoToken}` },
+    });
+    expect(inviteRes.ok).toBe(true);
+    const { token } = await inviteRes.json();
+    const joinRes = await fetch(`${BASE_URL}/api/join/${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'deputy', email: 'deputy@example.com', password: 'Harbor-Kettle-4711' }),
+    });
+    expect(joinRes.ok).toBe(true);
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/team`);
+    const row = page.locator('tr', { hasText: 'deputy@example.com' });
+    await expect(row).toBeVisible();
+
+    // First click only opens the confirmation
+    await row.locator('button:has-text("remove")').click();
+    await expect(row).toContainText('Remove "deputy" from the team?');
+    const confirm = row.locator('button:has-text("remove")');
+    await expect(confirm).toBeDisabled();
+
+    // Wrong own password: an error in the row, still signed in, nobody removed
+    await row.locator('input[type="password"]').fill('not-my-password');
+    await confirm.click();
+    await expect(row.locator('.alert-error')).toContainText('Current password is incorrect.');
+    await expect(page).toHaveURL(/\/dashboard\/team/);
+
+    // Right own password: the teammate is gone
+    await row.locator('input[type="password"]').fill(TEST_CPO.password);
+    await confirm.click();
+    await expect(page.locator('tr', { hasText: 'deputy@example.com' })).toHaveCount(0);
+    await expect(page.locator('tr', { hasText: TEST_CPO.email })).toBeVisible();
+  });
+});

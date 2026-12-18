@@ -73,6 +73,26 @@ describe('401 response', () => {
 
     expect(globalThis.location.href).toBe('/login');
   });
+
+  it('keeps the session when only a confirmation password was wrong', async () => {
+    setAuth('cpo', 3600);
+    globalThis.location.href = '/dashboard/team';
+    globalThis.fetch.mockResolvedValue(
+      mockResponse({
+        status: 401, ok: false,
+        body: { detail: 'Current password is incorrect.', code: 'current_password_incorrect' },
+      })
+    );
+
+    await expect(api.delete('/cpo/team-members/m2', { current_password: 'wrong' }))
+      .rejects.toMatchObject({ status: 401, code: 'current_password_incorrect' });
+
+    expect(getRole()).toBe('cpo');
+    expect(globalThis.location.href).toBe('/dashboard/team');
+    const [, options] = globalThis.fetch.mock.calls[0];
+    expect(options.method).toBe('DELETE');
+    expect(options.body).toBe('{"current_password":"wrong"}');
+  });
 });
 
 describe('204 response', () => {

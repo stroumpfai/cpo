@@ -85,7 +85,7 @@ describe('TeamMembers', () => {
   });
 
   describe('removing a member', () => {
-    it('confirms and calls api.delete for another member', async () => {
+    it('asks for the own password, then calls api.delete with it', async () => {
       const user = userEvent.setup();
       mockGet();
       api.delete.mockResolvedValue(null);
@@ -94,10 +94,50 @@ describe('TeamMembers', () => {
       await waitFor(() => screen.getByText(/✕ remove/i));
       await user.click(screen.getByText(/✕ remove/i));
 
-      expect(globalThis.confirm).toHaveBeenCalled();
+      // Nothing is sent on the first click — the row turns into a confirmation.
+      expect(api.delete).not.toHaveBeenCalled();
+      expect(screen.getByText('Remove "bob" from the team?')).toBeInTheDocument();
+      const confirmButton = screen.getByRole('button', { name: /✕ remove/i });
+      expect(confirmButton).toBeDisabled();
+
+      await user.type(screen.getByPlaceholderText('Your password'), 'my-own-pw');
+      await user.click(confirmButton);
+
       await waitFor(() => {
-        expect(api.delete).toHaveBeenCalledWith('/cpo/team-members/m2');
+        expect(api.delete).toHaveBeenCalledWith('/cpo/team-members/m2', {
+          current_password: 'my-own-pw',
+        });
       });
+    });
+
+    it('shows a wrong own password in the row and removes nobody', async () => {
+      const user = userEvent.setup();
+      mockGet();
+      api.delete.mockRejectedValue(Object.assign(new Error('Current password is incorrect.'), {
+        status: 401, code: 'current_password_incorrect',
+      }));
+      renderTeamMembers();
+
+      await waitFor(() => screen.getByText(/✕ remove/i));
+      await user.click(screen.getByText(/✕ remove/i));
+      await user.type(screen.getByPlaceholderText('Your password'), 'wrong');
+      await user.click(screen.getByRole('button', { name: /✕ remove/i }));
+
+      expect(await screen.findByText('Current password is incorrect.')).toBeInTheDocument();
+      expect(screen.getByText('bob')).toBeInTheDocument();
+    });
+
+    it('cancel closes the confirmation without calling the API', async () => {
+      const user = userEvent.setup();
+      mockGet();
+      renderTeamMembers();
+
+      await waitFor(() => screen.getByText(/✕ remove/i));
+      await user.click(screen.getByText(/✕ remove/i));
+      await user.click(screen.getByRole('button', { name: /^Cancel$/i }));
+
+      expect(screen.queryByPlaceholderText('Your password')).not.toBeInTheDocument();
+      expect(api.delete).not.toHaveBeenCalled();
     });
 
     it('offers "leave" wording on the caller\'s own row', async () => {
@@ -124,11 +164,16 @@ describe('TeamMembers', () => {
       expect(saveButton).toBeDisabled();
 
       await user.type(input, 'enough1');
+      // Long enough, but the own password is still missing.
+      expect(saveButton).toBeDisabled();
+
+      await user.type(screen.getByPlaceholderText('Your password'), 'my-own-pw');
       expect(saveButton).toBeEnabled();
 
       await user.click(saveButton);
       await waitFor(() => {
         expect(api.post).toHaveBeenCalledWith('/cpo/team-members/m2/reset-password', {
+          current_password: 'my-own-pw',
           new_password: 'shortenough1',
         });
       });

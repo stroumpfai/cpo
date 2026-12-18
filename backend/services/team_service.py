@@ -10,11 +10,13 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import status
 
+import login_guard
 from config import TEAM_INVITE_EXPIRY_HOURS
 from error_codes import AppError
 from models import CPORecord, TeamInvite, TeamMemberResponse, TeamInviteResponse
 from password_policy import validate_password
 from services.admin_service import conflict_error, username_taken
+from services.cpo_service import require_own_password
 from storage import (
     AccountConflict,
     create_invite as storage_create_invite,
@@ -70,7 +72,12 @@ def list_team_members(team_id: str, actor_cpo_id: str) -> list[TeamMemberRespons
     ]
 
 
-def remove_team_member(team_id: str, member_id: str) -> None:
+def remove_team_member(
+    team_id: str, member_id: str, *, actor_cpo_id: str, current_password: str
+) -> None:
+    """Remove a teammate (or leave). The actor confirms with their own
+    password — see cpo_service.require_own_password."""
+    require_own_password(actor_cpo_id, current_password)
     cfg = load_config()
     members = _team_members(cfg, team_id)
     target = next((c for c in members if c.id == member_id), None)
@@ -85,7 +92,17 @@ def remove_team_member(team_id: str, member_id: str) -> None:
         raise _last_member() if still_there else _member_not_found()
 
 
-def reset_teammate_password(team_id: str, member_id: str, new_password: str) -> TeamMemberResponse:
+def reset_teammate_password(
+    team_id: str,
+    member_id: str,
+    new_password: str,
+    *,
+    actor_cpo_id: str,
+    current_password: str,
+) -> TeamMemberResponse:
+    """Set a teammate's password. The actor confirms with their own password
+    — see cpo_service.require_own_password."""
+    require_own_password(actor_cpo_id, current_password)
     cfg = load_config()
     target = next((c for c in _team_members(cfg, team_id) if c.id == member_id), None)
     if target is None:
@@ -94,6 +111,7 @@ def reset_teammate_password(team_id: str, member_id: str, new_password: str) -> 
     updated = set_cpo_password(member_id, hash_password(new_password), team_id=team_id)
     if updated is None:
         raise _member_not_found()
+    login_guard.clear(updated.username)
     return TeamMemberResponse(
         id=updated.id, username=updated.username, email=updated.email,
         created_at=updated.created_at,

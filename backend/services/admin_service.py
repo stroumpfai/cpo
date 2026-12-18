@@ -3,6 +3,7 @@ from datetime import timezone, datetime
 
 from fastapi import status
 
+import login_guard
 from error_codes import AppError
 from models import (
     AdminProfileResponse,
@@ -247,6 +248,7 @@ def reset_password(cpo_id: str, new_password: str) -> TeamMemberResponse:
     updated = set_cpo_password(cpo_id, hash_password(new_password))
     if updated is None:
         raise _cpo_not_found()
+    login_guard.clear(updated.username)
     return _member_response(updated)
 
 
@@ -357,13 +359,16 @@ def reset_admin_password(actor_id: int, admin_id: int, new_password: str) -> Adm
     updated = set_admin_password(admin_id, hash_password(new_password))
     if updated is None:
         raise _admin_not_found()
+    login_guard.clear(updated.username)
     return updated
 
 
 def change_admin_password(admin_id: int, current_password: str, new_password: str) -> None:
     cfg = load_config()
     admin = _find_admin(cfg, admin_id)
+    login_guard.check(admin.username)
     if not verify_password(current_password, admin.password_hash):
+        login_guard.record_failure(admin.username)
         raise AppError(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="current_password_incorrect",

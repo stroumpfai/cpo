@@ -355,6 +355,8 @@
     "leave": "✕ quitter",
     "leaveConfirm": "Quitter cette équipe ? Vous serez déconnecté et perdrez l'accès immédiatement.",
     "noInvites": "Aucun lien d'invitation en attente.",
+    "ownPassword": "Votre mot de passe",
+    "ownPasswordHint": "Saisissez votre propre mot de passe pour confirmer.",
     "passwordPlaceholder": "Min. 8 caractères — pas courant, pas le nom d'utilisateur",
     "remove": "✕ retirer",
     "removeConfirm": "Retirer « {{username}} » de l'équipe ?",

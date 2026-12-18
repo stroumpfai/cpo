@@ -10,15 +10,6 @@ async function request(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  if (res.status === 401) {
-    const hadAuth = Boolean(getRole());
-    clearAuth();
-    if (hadAuth) {
-      globalThis.location.href = '/login';
-      return;
-    }
-  }
-
   if (res.status === 204) return null;
 
   if (!res.ok) {
@@ -34,6 +25,18 @@ async function request(method, path, body) {
       code   = data.code;
       params = data.params;
     } catch { /* non-JSON error body */ }
+
+    // A 401 means the session is gone — except when the server is only saying
+    // that the password typed into a confirmation field was wrong. That one
+    // belongs to the form that asked; signing the user out would hide it.
+    if (res.status === 401 && code !== 'current_password_incorrect') {
+      const hadAuth = Boolean(getRole());
+      clearAuth();
+      if (hadAuth) {
+        globalThis.location.href = '/login';
+        return;
+      }
+    }
     const err = new Error(detail);
     err.status = res.status;
     err.code   = code;
@@ -49,5 +52,5 @@ export const api = {
   post:   (path, body)  => request('POST',   path, body),
   put:    (path, body)  => request('PUT',    path, body),
   patch:  (path, body)  => request('PATCH',  path, body),
-  delete: (path)        => request('DELETE', path),
+  delete: (path, body)  => request('DELETE', path, body),
 };

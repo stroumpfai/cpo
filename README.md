@@ -231,6 +231,8 @@ All configuration is via environment variables (`.env` file or passed directly t
 | `ALLOWED_ORIGINS` | no | same-origin | Comma-separated CORS origins (e.g. `https://cpo.example.com`) |
 | `TRUSTED_PROXY` | behind a proxy: **yes** | — | Comma-separated IPs of reverse proxies (enables `X-Forwarded-For` parsing). Without it, all requests appear to come from the proxy IP: rate limits become global (one user can block everyone) and per-order IP tracking is useless |
 | `COOKIE_SECURE` | no | `true` | `Secure` flag on the auth cookie. Leave on in production (TLS at the proxy); set `false` only for plain-HTTP local runs |
+| `LOGIN_MAX_ATTEMPTS` | no | `5` | Login attempts allowed per client IP per minute (HTTP 429 beyond) |
+| `LOGIN_MAX_FAILURES` | no | `10` | Failed password checks allowed per account per 15 minutes, whatever IP they come from. Beyond it the account refuses every password check (login, change password, teammate reset/removal) until the window passes or its password is reset |
 | `DATABASE_PATH` | no | `/app/data/cpo.db` | Path to the SQLite database file |
 | `CONFIG_PATH` | no | `/app/config/config.json` | Legacy credentials file — only read once, for the JSON→SQLite import |
 | `DATA_DIR` | no | `/app/data` | Data directory (holds the database; legacy JSON session files are imported from here) |
@@ -414,8 +416,8 @@ Full spec in [`spec/specification.md`](spec/specification.md).
 | `GET` | `/api/admin/me` | admin | Own admin profile (`id`, `username`, `language`) |
 | `PATCH` | `/api/admin/language` | admin | Set own UI language (`null` = follow the browser) |
 | `GET` | `/api/cpo/me` | cpo | Current login joined with its team (includes `unique_link`) |
-| `GET/DELETE` | `/api/cpo/team-members[/{id}]` | cpo | List or remove teammates (409 on the last one) |
-| `POST` | `/api/cpo/team-members/{id}/reset-password` | cpo | Reset a teammate's password |
+| `GET/DELETE` | `/api/cpo/team-members[/{id}]` | cpo | List or remove teammates (409 on the last one). `DELETE` takes a JSON body `{current_password}` — the caller's own password (401 if wrong) |
+| `POST` | `/api/cpo/team-members/{id}/reset-password` | cpo | Reset a teammate's password. Body `{current_password, new_password}`; `current_password` is the caller's own (401 if wrong) |
 | `GET/POST/DELETE` | `/api/cpo/team-invites[/{id}]` | cpo | Create, list or revoke invite links |
 | `POST` | `/api/cpo/sessions` | cpo | Create session |
 | `GET` | `/api/cpo/sessions` | cpo | List sessions |

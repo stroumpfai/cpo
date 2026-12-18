@@ -20,6 +20,12 @@ export function TeamMembers() {
   const [newPassword, setNewPassword] = useState('');
   const [resetError, setResetError]   = useState('');
 
+  // Removing a teammate and resetting their password both ask for the
+  // acting CPO's own password — a signed-in browser alone is not enough.
+  const [removingId, setRemovingId]   = useState(null);
+  const [ownPassword, setOwnPassword] = useState('');
+  const [removeError, setRemoveError] = useState('');
+
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [inviteError, setInviteError]       = useState('');
   const [copiedToken, setCopiedToken]       = useState('');
@@ -46,42 +52,44 @@ export function TeamMembers() {
 
   useEffect(() => { loadMembers(); loadInvites(); }, []);
 
+  function closeRowForms() {
+    setResetingId(null);
+    setRemovingId(null);
+    setNewPassword('');
+    setOwnPassword('');
+    setResetError('');
+    setRemoveError('');
+  }
+
+  function startRemove(id) {
+    closeRowForms();
+    setRemovingId(id);
+  }
+
   async function handleRemove(member) {
-    const isLast = members.length <= 1;
-    if (isLast) {
-      globalThis.alert(t('errors.lastTeamMember'));
-      return;
-    }
-    const message = member.is_self
-      ? t('team.leaveConfirm')
-      : t('team.removeConfirm', { username: member.username });
-    if (!globalThis.confirm(message)) return;
+    setRemoveError('');
     try {
-      await api.delete(`/cpo/team-members/${member.id}`);
+      await api.delete(`/cpo/team-members/${member.id}`, { current_password: ownPassword });
+      closeRowForms();
       loadMembers();
     } catch (err) {
-      setError(translateApiError(err, t));
+      setRemoveError(translateApiError(err, t));
     }
   }
 
   function startReset(id) {
+    closeRowForms();
     setResetingId(id);
-    setNewPassword('');
-    setResetError('');
-  }
-
-  function cancelReset() {
-    setResetingId(null);
-    setNewPassword('');
-    setResetError('');
   }
 
   async function handleResetPassword(memberId) {
     setResetError('');
     try {
-      await api.post(`/cpo/team-members/${memberId}/reset-password`, { new_password: newPassword });
-      setResetingId(null);
-      setNewPassword('');
+      await api.post(`/cpo/team-members/${memberId}/reset-password`, {
+        current_password: ownPassword,
+        new_password: newPassword,
+      });
+      closeRowForms();
     } catch (err) {
       setResetError(translateApiError(err, t));
     }
@@ -151,6 +159,7 @@ export function TeamMembers() {
             <tbody>
               {members.map(member => {
                 const isReseting = resetingId === member.id;
+                const isRemoving = removingId === member.id;
                 return (
                   <tr key={member.id}>
                     <td style={{ fontWeight: 500 }}>
@@ -171,11 +180,21 @@ export function TeamMembers() {
                               style={{ width: 210 }}
                               autoFocus
                             />
+                            <input
+                              className="form-input" type="password"
+                              autoComplete="current-password"
+                              placeholder={t('team.ownPassword')}
+                              aria-label={t('team.ownPasswordHint')}
+                              title={t('team.ownPasswordHint')}
+                              value={ownPassword}
+                              onChange={e => setOwnPassword(e.target.value)}
+                              style={{ width: 160 }}
+                            />
                             <button className="btn btn-primary" style={BTN_SM}
                               onClick={() => handleResetPassword(member.id)}
-                              disabled={newPassword.length < 8}>{t('common.save')}</button>
+                              disabled={newPassword.length < 8 || !ownPassword}>{t('common.save')}</button>
                             <button className="btn btn-ghost" style={BTN_SM}
-                              onClick={cancelReset}>{t('common.cancel')}</button>
+                              onClick={closeRowForms}>{t('common.cancel')}</button>
                           </div>
                           {resetError && (
                             <div className="alert alert-error text-xs">{resetError}</div>
@@ -183,7 +202,40 @@ export function TeamMembers() {
                         </div>
                       )}
 
-                      {!isReseting && (
+                      {isRemoving && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div className="text-sm">
+                            {member.is_self
+                              ? t('team.leaveConfirm')
+                              : t('team.removeConfirm', { username: member.username })}
+                          </div>
+                          <div className="row" style={{ gap: 6 }}>
+                            <input
+                              className="form-input" type="password"
+                              autoComplete="current-password"
+                              placeholder={t('team.ownPassword')}
+                              aria-label={t('team.ownPasswordHint')}
+                              title={t('team.ownPasswordHint')}
+                              value={ownPassword}
+                              onChange={e => setOwnPassword(e.target.value)}
+                              style={{ width: 160 }}
+                              autoFocus
+                            />
+                            <button className="btn btn-primary" style={BTN_SM}
+                              onClick={() => handleRemove(member)}
+                              disabled={!ownPassword}>
+                              {member.is_self ? t('team.leave') : t('team.remove')}
+                            </button>
+                            <button className="btn btn-ghost" style={BTN_SM}
+                              onClick={closeRowForms}>{t('common.cancel')}</button>
+                          </div>
+                          {removeError && (
+                            <div className="alert alert-error text-xs">{removeError}</div>
+                          )}
+                        </div>
+                      )}
+
+                      {!isReseting && !isRemoving && (
                         <div className="row" style={{ gap: 6 }}>
                           <button className="btn btn-ghost" style={BTN_SM}
                             onClick={() => startReset(member.id)}>{t('team.resetPw')}</button>
@@ -191,7 +243,7 @@ export function TeamMembers() {
                             <button
                               className="btn btn-ghost"
                               style={{ ...BTN_SM, color: 'var(--color-accent)' }}
-                              onClick={() => handleRemove(member)}>
+                              onClick={() => startRemove(member.id)}>
                               {member.is_self ? t('team.leave') : t('team.remove')}
                             </button>
                           )}

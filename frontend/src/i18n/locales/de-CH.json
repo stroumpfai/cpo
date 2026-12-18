@@ -355,6 +355,8 @@
     "leave": "✕ verlassen",
     "leaveConfirm": "Dieses Team verlassen? Du wirst abgemeldet und verlierst sofort den Zugriff.",
     "noInvites": "Keine offenen Einladungslinks.",
+    "ownPassword": "Dein Passwort",
+    "ownPasswordHint": "Zur Bestätigung dein eigenes Passwort eingeben.",
     "passwordPlaceholder": "Mind. 8 Zeichen — nicht gängig, nicht der Benutzername",
     "remove": "✕ entfernen",
     "removeConfirm": "«{{username}}» aus dem Team entfernen?",

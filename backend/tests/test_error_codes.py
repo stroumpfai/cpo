@@ -20,6 +20,7 @@ import storage
 from error_codes import CODES, AppError
 from models import SessionFile
 from services import admin_service, order_service, team_service
+from tests.conftest import CPO_PASSWORD
 from utils import new_id
 
 _EN_LOCALE = (
@@ -268,7 +269,7 @@ def test_cannot_delete_self(client, seeded_config, admin_headers):
 def test_use_change_password(client, seeded_config, admin_headers):
     r = client.post(
         "/api/admin/admins/1/reset-password",
-        json={"new_password": "another4711pass"},
+        json={"current_password": CPO_PASSWORD, "new_password": "another4711pass"},
         headers=admin_headers,
     )
     _assert_error(
@@ -290,12 +291,18 @@ def test_last_admin(client, seeded_config):
 # ---------------------------------------------------------------------------
 
 def test_team_member_not_found(client, seeded_config, cpo_headers):
-    r = client.delete("/api/cpo/team-members/nosuchmember", headers=cpo_headers)
+    r = client.request(
+        "DELETE", "/api/cpo/team-members/nosuchmember",
+        json={"current_password": CPO_PASSWORD}, headers=cpo_headers,
+    )
     _assert_error(r, 404, "team_member_not_found", "Team member not found")
 
 
 def test_last_team_member(client, seeded_config, cpo_headers):
-    r = client.delete(f"/api/cpo/team-members/{seeded_config['cpo_id']}", headers=cpo_headers)
+    r = client.request(
+        "DELETE", f"/api/cpo/team-members/{seeded_config['cpo_id']}",
+        json={"current_password": CPO_PASSWORD}, headers=cpo_headers,
+    )
     _assert_error(r, 409, "last_team_member", "Cannot remove the last member of a team")
 
 

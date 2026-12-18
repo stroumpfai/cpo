@@ -21,7 +21,7 @@ import storage
 from error_codes import AppError
 from models import CPORecord, TeamRecord
 from services import admin_service, cpo_service, team_service
-from tests.conftest import ADMIN_PASSWORD, CPO_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, CPO_PASSWORD, SECOND_TEAM_MEMBER_PASSWORD
 from utils import generate_link, hash_password, new_id, verify_password
 
 NEW_PASSWORD = "harbor-kettle-4711"       # NOSONAR
@@ -100,7 +100,10 @@ def _cpo_change_password(ctx):
 
 
 def _peer_reset(ctx):
-    team_service.reset_teammate_password(ctx["team_id"], ctx["cpo_id"], NEW_PASSWORD)
+    team_service.reset_teammate_password(
+        ctx["team_id"], ctx["cpo_id"], NEW_PASSWORD,
+        actor_cpo_id=ctx["cpo_id"], current_password=CPO_PASSWORD,
+    )
 
 
 def _redeem_invite(ctx):
@@ -318,7 +321,11 @@ def test_remove_team_member_when_a_peer_removed_the_other_first(
 
     monkeypatch.setattr(team_service, "delete_team_member", after_the_peer_won)
     with pytest.raises(AppError) as exc:
-        team_service.remove_team_member(team_id, second_team_member.id)
+        team_service.remove_team_member(
+            team_id, second_team_member.id,
+            actor_cpo_id=second_team_member.id,
+            current_password=SECOND_TEAM_MEMBER_PASSWORD,
+        )
 
     assert exc.value.code == "last_team_member"
     assert [c.id for c in storage.load_config().cpos] == [second_team_member.id]

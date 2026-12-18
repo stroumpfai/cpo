@@ -245,6 +245,17 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=1024)
 
 
+class ResetTeammatePasswordRequest(BaseModel):
+    """Peer reset: the acting CPO confirms with their own password."""
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(min_length=8, max_length=1024)
+
+
+class RemoveTeamMemberRequest(BaseModel):
+    """Removing a teammate (or leaving): confirmed with the actor's own password."""
+    current_password: str = Field(max_length=1024)
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(max_length=1024)
     new_password: str = Field(min_length=8, max_length=1024)

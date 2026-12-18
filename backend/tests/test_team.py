@@ -15,6 +15,7 @@ import storage
 from config import TEAM_INVITE_EXPIRY_HOURS
 from models import CPORecord, TeamInvite, TeamRecord
 from security import create_token
+from tests.conftest import CPO_PASSWORD
 from utils import generate_link, hash_password, new_id
 
 # Fixtures from conftest.py: client, seeded_config, cpo_headers,
@@ -92,7 +93,10 @@ def test_list_team_members_requires_auth(client, seeded_config):
 def test_remove_team_member_succeeds_with_two_members(
     client, seeded_config, second_team_member, cpo_headers
 ):
-    r = client.delete(f"/api/cpo/team-members/{second_team_member.id}", headers=cpo_headers)
+    r = client.request(
+        "DELETE", f"/api/cpo/team-members/{second_team_member.id}",
+        json={"current_password": CPO_PASSWORD}, headers=cpo_headers,
+    )
     assert r.status_code == 204
     remaining = client.get("/api/cpo/team-members", headers=cpo_headers).json()
     assert [m["username"] for m in remaining] == ["john"]
@@ -103,19 +107,28 @@ def test_removed_member_cannot_authenticate_after(
 ):
     # Confirm the token works before removal
     assert client.get("/api/cpo/team-members", headers=second_team_member_headers).status_code == 200
-    client.delete(f"/api/cpo/team-members/{second_team_member.id}", headers=cpo_headers)
+    client.request(
+        "DELETE", f"/api/cpo/team-members/{second_team_member.id}",
+        json={"current_password": CPO_PASSWORD}, headers=cpo_headers,
+    )
     # The removed login's row is gone entirely — require_cpo revokes it
     r = client.get("/api/cpo/team-members", headers=second_team_member_headers)
     assert r.status_code == 401
 
 
 def test_remove_last_member_returns_409(client, seeded_config, cpo_headers):
-    r = client.delete(f"/api/cpo/team-members/{seeded_config['cpo_id']}", headers=cpo_headers)
+    r = client.request(
+        "DELETE", f"/api/cpo/team-members/{seeded_config['cpo_id']}",
+        json={"current_password": CPO_PASSWORD}, headers=cpo_headers,
+    )
     assert r.status_code == 409
 
 
 def test_remove_unknown_member_returns_404(client, seeded_config, cpo_headers):
-    r = client.delete("/api/cpo/team-members/nonexistent", headers=cpo_headers)
+    r = client.request(
+        "DELETE", "/api/cpo/team-members/nonexistent",
+        json={"current_password": CPO_PASSWORD}, headers=cpo_headers,
+    )
     assert r.status_code == 404
 
 
@@ -124,7 +137,10 @@ def test_remove_member_from_other_team_returns_404(
 ):
     """A CPO from a different team cannot remove a member of another team."""
     mary_headers, _mary_team_id = _mary_headers(client, admin_headers)
-    r = client.delete(f"/api/cpo/team-members/{seeded_config['cpo_id']}", headers=mary_headers)
+    r = client.request(
+        "DELETE", f"/api/cpo/team-members/{seeded_config['cpo_id']}",
+        json={"current_password": MARY_PASSWORD}, headers=mary_headers,
+    )
     assert r.status_code == 404
     # john's team is untouched
     remaining = client.get("/api/cpo/team-members", headers=cpo_headers).json()
@@ -132,7 +148,10 @@ def test_remove_member_from_other_team_returns_404(
 
 
 def test_remove_team_member_requires_cpo(client, seeded_config, second_team_member, admin_headers):
-    r = client.delete(f"/api/cpo/team-members/{second_team_member.id}", headers=admin_headers)
+    r = client.request(
+        "DELETE", f"/api/cpo/team-members/{second_team_member.id}",
+        json={"current_password": CPO_PASSWORD}, headers=admin_headers,
+    )
     assert r.status_code == 403
 
 
@@ -145,7 +164,7 @@ def test_reset_teammate_password_succeeds(
 ):
     r = client.post(
         f"/api/cpo/team-members/{second_team_member.id}/reset-password",
-        json={"new_password": "BrandNewPass123"},  # NOSONAR
+        json={"current_password": CPO_PASSWORD, "new_password": "BrandNewPass123"},  # NOSONAR
         headers=cpo_headers,
     )
     assert r.status_code == 200
@@ -160,7 +179,7 @@ def test_reset_teammate_password_succeeds(
 def test_reset_teammate_password_unknown_member_404(client, seeded_config, cpo_headers):
     r = client.post(
         "/api/cpo/team-members/nonexistent/reset-password",
-        json={"new_password": "BrandNewPass123"},  # NOSONAR
+        json={"current_password": CPO_PASSWORD, "new_password": "BrandNewPass123"},  # NOSONAR
         headers=cpo_headers,
     )
     assert r.status_code == 404
@@ -172,7 +191,7 @@ def test_reset_teammate_password_cross_team_404(
     mary_headers, _ = _mary_headers(client, admin_headers)
     r = client.post(
         f"/api/cpo/team-members/{seeded_config['cpo_id']}/reset-password",
-        json={"new_password": "BrandNewPass123"},  # NOSONAR
+        json={"current_password": MARY_PASSWORD, "new_password": "BrandNewPass123"},  # NOSONAR
         headers=mary_headers,
     )
     assert r.status_code == 404
@@ -183,7 +202,7 @@ def test_reset_teammate_password_policy_rejected(
 ):
     r = client.post(
         f"/api/cpo/team-members/{second_team_member.id}/reset-password",
-        json={"new_password": "password"},
+        json={"current_password": CPO_PASSWORD, "new_password": "password"},
         headers=cpo_headers,
     )
     assert r.status_code == 422
@@ -192,7 +211,7 @@ def test_reset_teammate_password_policy_rejected(
 def test_reset_teammate_password_requires_cpo(client, seeded_config, second_team_member, admin_headers):
     r = client.post(
         f"/api/cpo/team-members/{second_team_member.id}/reset-password",
-        json={"new_password": "BrandNewPass123"},  # NOSONAR
+        json={"current_password": CPO_PASSWORD, "new_password": "BrandNewPass123"},  # NOSONAR
         headers=admin_headers,
     )
     assert r.status_code == 403
@@ -393,3 +412,79 @@ def test_expired_invite_excluded_from_pending_list(client, seeded_config, cpo_he
     _expired_invite(seeded_config)
     r = client.get("/api/cpo/team-invites", headers=cpo_headers)
     assert r.json() == []
+
+
+# ---------------------------------------------------------------------------
+# Own-password confirmation on peer reset and removal
+# ---------------------------------------------------------------------------
+
+def test_reset_teammate_password_wrong_own_password_changes_nothing(
+    client, seeded_config, second_team_member, cpo_headers
+):
+    r = client.post(
+        f"/api/cpo/team-members/{second_team_member.id}/reset-password",
+        json={"current_password": "not-johns-password", "new_password": "BrandNewPass123"},  # NOSONAR
+        headers=cpo_headers,
+    )
+    assert r.status_code == 401
+    assert r.json()["code"] == "current_password_incorrect"
+    jane = next(c for c in storage.load_config().cpos if c.id == second_team_member.id)
+    assert (jane.password_hash, jane.token_version) == (second_team_member.password_hash, 0)
+
+
+def test_reset_teammate_password_needs_the_actors_password_not_the_targets(
+    client, seeded_config, second_team_member, cpo_headers
+):
+    r = client.post(
+        f"/api/cpo/team-members/{second_team_member.id}/reset-password",
+        json={"current_password": "teammate123", "new_password": "BrandNewPass123"},  # NOSONAR
+        headers=cpo_headers,
+    )
+    assert r.status_code == 401
+
+
+def test_reset_teammate_password_without_own_password_is_rejected(
+    client, seeded_config, second_team_member, cpo_headers
+):
+    r = client.post(
+        f"/api/cpo/team-members/{second_team_member.id}/reset-password",
+        json={"new_password": "BrandNewPass123"},  # NOSONAR
+        headers=cpo_headers,
+    )
+    assert r.status_code == 422
+
+
+def test_remove_team_member_wrong_own_password_removes_nobody(
+    client, seeded_config, second_team_member, cpo_headers
+):
+    r = client.request(
+        "DELETE", f"/api/cpo/team-members/{second_team_member.id}",
+        json={"current_password": "not-johns-password"}, headers=cpo_headers,  # NOSONAR
+    )
+    assert r.status_code == 401
+    assert r.json()["code"] == "current_password_incorrect"
+    assert len(storage.load_config().cpos) == 2
+
+
+def test_remove_team_member_without_own_password_is_rejected(
+    client, seeded_config, second_team_member, cpo_headers
+):
+    r = client.delete(f"/api/cpo/team-members/{second_team_member.id}", headers=cpo_headers)
+    assert r.status_code == 422
+    assert len(storage.load_config().cpos) == 2
+
+
+def test_leaving_the_team_needs_own_password(
+    client, seeded_config, second_team_member, second_team_member_headers
+):
+    url = f"/api/cpo/team-members/{second_team_member.id}"
+    wrong = client.request(
+        "DELETE", url, json={"current_password": "nope-nope-nope"},  # NOSONAR
+        headers=second_team_member_headers,
+    )
+    assert wrong.status_code == 401
+    right = client.request(
+        "DELETE", url, json={"current_password": "teammate123"},  # NOSONAR
+        headers=second_team_member_headers,
+    )
+    assert right.status_code == 204

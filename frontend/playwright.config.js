@@ -57,6 +57,8 @@ export default defineConfig({
       // Every e2e login comes from 127.0.0.1; the human-scale default of 5
       // per minute would throttle the suite after a couple of tests.
       LOGIN_MAX_ATTEMPTS: '1000',
+      // Same reasoning for the per-account limit on failed password checks.
+      LOGIN_MAX_FAILURES: '1000',
     },
   },
 });

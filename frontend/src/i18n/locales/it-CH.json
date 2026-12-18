@@ -355,6 +355,8 @@
     "leave": "✕ esci dal team",
     "leaveConfirm": "Uscire da questo team? Verrai disconnesso e perderai subito l'accesso.",
     "noInvites": "Nessun link di invito in sospeso.",
+    "ownPassword": "La tua password",
+    "ownPasswordHint": "Inserisci la tua password per confermare.",
     "passwordPlaceholder": "Min. 8 caratteri — non comune, non il nome utente",
     "remove": "✕ rimuovi",
     "removeConfirm": "Rimuovere «{{username}}» dal team?",

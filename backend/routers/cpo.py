@@ -16,7 +16,8 @@ from models import (
     MenuPortable,
     MenuResponse,
     PizzaResponse,
-    ResetPasswordRequest,
+    RemoveTeamMemberRequest,
+    ResetTeammatePasswordRequest,
     SessionResponse,
     SetReceivedRequest,
     SummaryResponse,
@@ -101,13 +102,19 @@ def list_team_members(user: CPO):
 
 
 @router.delete("/team-members/{member_id}", status_code=204)
-def remove_team_member(member_id: str, user: CPO):
-    team_service.remove_team_member(user.team_id, member_id)
+def remove_team_member(member_id: str, body: RemoveTeamMemberRequest, user: CPO):
+    team_service.remove_team_member(
+        user.team_id, member_id,
+        actor_cpo_id=user.user_id, current_password=body.current_password,
+    )
 
 
 @router.post("/team-members/{member_id}/reset-password", response_model=TeamMemberResponse)
-def reset_teammate_password(member_id: str, body: ResetPasswordRequest, user: CPO):
-    return team_service.reset_teammate_password(user.team_id, member_id, body.new_password)
+def reset_teammate_password(member_id: str, body: ResetTeammatePasswordRequest, user: CPO):
+    return team_service.reset_teammate_password(
+        user.team_id, member_id, body.new_password,
+        actor_cpo_id=user.user_id, current_password=body.current_password,
+    )
 
 
 @router.get("/team-invites", response_model=list[TeamInviteResponse])
