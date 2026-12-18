@@ -104,7 +104,7 @@ python -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
 # Install dependencies
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # runtime + test tools; the image installs requirements.txt only
 
 # Run development server
 uvicorn main:app --reload --host 0.0.0.0 --port 8000

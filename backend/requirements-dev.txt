@@ -1,5 +1,12 @@
-# Development tools — not needed at runtime in the Docker image.
+# Development and test tools — not installed in the Docker image.
 # Install with:  pip install -r requirements-dev.txt
 -r requirements.txt
 
+# Tests (httpx2 is what FastAPI's TestClient runs on)
+httpx2==2.18.1
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-cov==7.1.0
+
+# Code analysis (scripts/sonar.sh)
 pysonar==1.11.0.6012

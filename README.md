@@ -100,7 +100,7 @@ docker compose logs app | grep -i "import"
 cd backend
 python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # runtime + test tools; the image installs requirements.txt only
 
 # Run with hot-reload
 uvicorn main:app --reload --host 0.0.0.0 --port 8002
