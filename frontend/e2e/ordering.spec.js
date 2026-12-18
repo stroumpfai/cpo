@@ -755,3 +755,37 @@ test.describe('Scenario 17 — Teammate removal needs the own password', () => {
     await expect(page.locator('tr', { hasText: TEST_CPO.email })).toBeVisible();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Scenario 18 — Replacing the team's order link
+// ---------------------------------------------------------------------------
+
+test.describe('Scenario 18 — Regenerate the order link', () => {
+  test.beforeEach(() => resetTestData());
+
+  test('the old link stops working and the new one takes orders', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    const { cpo } = await setupFullStack(adminToken);
+    const oldLink = cpo.unique_link;
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/settings`);
+    const shown = page.getByTestId('order-link');
+    await expect(shown).toContainText(`/orders/${oldLink}`);
+
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('button:has-text("Generate a new link")');
+    await expect(shown).not.toContainText(oldLink);
+    const newUrl = (await shown.textContent()).trim();
+    expect(newUrl).toMatch(/\/orders\/[A-Za-z0-9]{16,}$/);
+
+    // The old link is dead for the public…
+    const oldRes = await fetch(`${BASE_URL}/api/orders/${oldLink}`);
+    expect(oldRes.status).toBe(404);
+
+    // …and the session that was open keeps running under the new one.
+    await page.goto(newUrl);
+    await expect(page.locator('#order-name')).toBeVisible();
+    await expect(page.locator('body')).toContainText('Margherita');
+  });
+});

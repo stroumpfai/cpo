@@ -21,6 +21,7 @@ from models import (
 )
 from password_policy import validate_password
 from storage import (
+    AccountConflict,
     create_menu as storage_create_menu,
     delete_menu as storage_delete_menu,
     delete_order_for_cpo,
@@ -35,10 +36,11 @@ from storage import (
     set_default_menu as storage_set_default_menu,
     set_cpo_password,
     set_order_received_for_cpo,
+    set_team_link,
     update_cpo_fields,
     update_team_fields,
 )
-from utils import compute_session_status, hash_password, new_id, verify_password
+from utils import compute_session_status, generate_link, hash_password, new_id, verify_password
 
 _MENU_NOT_FOUND = "Menu not found"
 _TEAM_NOT_FOUND = "Team not found"
@@ -133,6 +135,29 @@ def update_default_grace_period(team_id: str, minutes: int) -> TeamRecord:
 
 def update_allow_multiple_menus(team_id: str, allow_multiple_menus: bool) -> TeamRecord:
     return _update_team_setting(team_id, allow_multiple_menus=allow_multiple_menus)
+
+
+def regenerate_link(team_id: str) -> TeamRecord:
+    """Give the team a fresh public order link.
+
+    The link is the only thing protecting the order form, and it gets
+    forwarded and bookmarked; this is how a team takes it back. The old link
+    stops working immediately — also for a session that is open right now.
+    """
+    # A collision is ~1 in 10^28; the unique constraint catches it.
+    for _ in range(3):
+        try:
+            team = set_team_link(team_id, generate_link())
+        except AccountConflict:
+            continue
+        if team is None:
+            raise AppError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="team_not_found",
+                message=_TEAM_NOT_FOUND,
+            )
+        return team
+    raise RuntimeError("Could not generate a unique team link")
 
 
 def update_language(cpo_id: str, language: str | None) -> CPORecord:

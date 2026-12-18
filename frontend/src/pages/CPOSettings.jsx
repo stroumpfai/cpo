@@ -40,6 +40,11 @@ export function CPOSettings() {
   const [teamSettingsSaving, setTeamSettingsSaving] = useState(false);
   const [teamSettingsSuccess, setTeamSettingsSuccess] = useState('');
 
+  const [uniqueLink, setUniqueLink]         = useState('');
+  const [linkBusy, setLinkBusy]             = useState(false);
+  const [linkError, setLinkError]           = useState('');
+  const [linkSuccess, setLinkSuccess]       = useState('');
+
   const navigate = useNavigate();
   const { t, i18n } = useTranslation();
 
@@ -51,6 +56,7 @@ export function CPOSettings() {
 
   useEffect(() => {
     api.get('/cpo/me').then(cpo => {
+      setUniqueLink(cpo.unique_link ?? '');
       if (!edited.current.has('currency'))         setCurrency(cpo.currency ?? 'CHF');
       if (!edited.current.has('teamName'))         setTeamName(cpo.team_name ?? '');
       if (!edited.current.has('memberIdentifier')) setMemberIdentifier(cpo.member_identifier ?? 'name');
@@ -107,6 +113,24 @@ export function CPOSettings() {
         && allowMultipleMenusResult.status === 'fulfilled'
         && languageResult.status === 'fulfilled') {
       setTeamSettingsSuccess(t('settings.saved'));
+    }
+  }
+
+  // Not part of the Save batch above: it takes effect at once and cannot be
+  // undone, so it has its own button and its own confirmation.
+  async function handleRegenerateLink() {
+    setLinkError('');
+    setLinkSuccess('');
+    if (!globalThis.confirm(t('settings.regenerateLinkConfirm'))) return;
+    setLinkBusy(true);
+    try {
+      const cpo = await api.post('/cpo/unique-link/regenerate');
+      setUniqueLink(cpo.unique_link);
+      setLinkSuccess(t('settings.regenerateLinkDone'));
+    } catch (err) {
+      setLinkError(translateApiError(err, t));
+    } finally {
+      setLinkBusy(false);
     }
   }
 
@@ -323,6 +347,39 @@ export function CPOSettings() {
           >
             {teamSettingsSaving ? t('common.saving') : t('common.save')}
           </button>
+        </div>
+      </div>
+
+      {/* Order link — replacing it is how a team takes a leaked link back */}
+      <div style={{ maxWidth: 420, marginBottom: 24 }}>
+        <h2 style={{ fontSize: 'var(--font-size-lg)', fontWeight: 600, marginBottom: 12 }}>
+          {t('settings.orderLink')}
+        </h2>
+        <div className="card card-pad">
+          <p className="text-xs text-soft" style={{ marginBottom: 8 }}>
+            {t('settings.orderLinkHint')}
+          </p>
+          {uniqueLink && (
+            <div className="mono text-sm" data-testid="order-link" style={{ overflowWrap: 'anywhere', marginBottom: 12 }}>
+              {`${globalThis.location.origin}/orders/${uniqueLink}`}
+            </div>
+          )}
+          {linkError && (
+            <div className="alert alert-error text-xs" style={{ marginBottom: 8 }}>{linkError}</div>
+          )}
+          <div className="row" style={{ justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
+            {linkSuccess && (
+              <span className="text-sm" style={{ color: 'var(--color-accent)' }}>{linkSuccess}</span>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={handleRegenerateLink}
+              disabled={linkBusy}
+            >
+              {t('settings.regenerateLink')}
+            </button>
+          </div>
         </div>
       </div>
 

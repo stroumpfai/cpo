@@ -416,6 +416,7 @@ Full spec in [`spec/specification.md`](spec/specification.md).
 | `GET` | `/api/admin/me` | admin | Own admin profile (`id`, `username`, `language`) |
 | `PATCH` | `/api/admin/language` | admin | Set own UI language (`null` = follow the browser) |
 | `GET` | `/api/cpo/me` | cpo | Current login joined with its team (includes `unique_link`) |
+| `POST` | `/api/cpo/unique-link/regenerate` | cpo | Replace the team's public order link; the old one stops working at once |
 | `GET/DELETE` | `/api/cpo/team-members[/{id}]` | cpo | List or remove teammates (409 on the last one). `DELETE` takes a JSON body `{current_password}` — the caller's own password (401 if wrong) |
 | `POST` | `/api/cpo/team-members/{id}/reset-password` | cpo | Reset a teammate's password. Body `{current_password, new_password}`; `current_password` is the caller's own (401 if wrong) |
 | `GET/POST/DELETE` | `/api/cpo/team-invites[/{id}]` | cpo | Create, list or revoke invite links |

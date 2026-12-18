@@ -284,4 +284,57 @@ describe('CPOSettings', () => {
       expect(screen.queryByText('Bad identifier')).not.toBeInTheDocument();
     });
   });
+
+  describe('order link', () => {
+    beforeEach(() => {
+      api.get.mockResolvedValue(mockCpo);
+    });
+
+    it('shows the current order link', async () => {
+      renderSettings();
+      expect(await screen.findByTestId('order-link')).toHaveTextContent('/orders/abcdefghij123456');
+    });
+
+    it('replaces the link after confirmation and shows the new one', async () => {
+      const user = userEvent.setup();
+      globalThis.confirm = vi.fn(() => true);
+      api.post.mockResolvedValue({ ...mockCpo, unique_link: 'NEWnewNEWnew12345' });
+      renderSettings();
+      await screen.findByTestId('order-link');
+
+      await user.click(screen.getByRole('button', { name: 'Generate a new link' }));
+
+      expect(globalThis.confirm).toHaveBeenCalled();
+      expect(api.post).toHaveBeenCalledWith('/cpo/unique-link/regenerate');
+      await waitFor(() => {
+        expect(screen.getByTestId('order-link')).toHaveTextContent('/orders/NEWnewNEWnew12345');
+      });
+      expect(screen.getByText('New link created. Share it with your team.')).toBeInTheDocument();
+    });
+
+    it('does nothing when the confirmation is declined', async () => {
+      const user = userEvent.setup();
+      globalThis.confirm = vi.fn(() => false);
+      renderSettings();
+      await screen.findByTestId('order-link');
+
+      await user.click(screen.getByRole('button', { name: 'Generate a new link' }));
+
+      expect(api.post).not.toHaveBeenCalled();
+      expect(screen.getByTestId('order-link')).toHaveTextContent('/orders/abcdefghij123456');
+    });
+
+    it('keeps the old link on screen when the server refuses', async () => {
+      const user = userEvent.setup();
+      globalThis.confirm = vi.fn(() => true);
+      api.post.mockRejectedValue(new Error('Team not found'));
+      renderSettings();
+      await screen.findByTestId('order-link');
+
+      await user.click(screen.getByRole('button', { name: 'Generate a new link' }));
+
+      expect(await screen.findByText('Team not found')).toBeInTheDocument();
+      expect(screen.getByTestId('order-link')).toHaveTextContent('/orders/abcdefghij123456');
+    });
+  });
 });

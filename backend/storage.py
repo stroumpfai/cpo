@@ -337,6 +337,17 @@ def set_cpo_email(cpo_id: str, email: str) -> Optional[CPORecord]:
         raise _account_conflict(exc) from exc
 
 
+def set_team_link(team_id: str, unique_link: str) -> Optional[TeamRecord]:
+    """Replace a team's public order link; the old one stops resolving at once.
+
+    Raises AccountConflict("unique_link") if another team already has it.
+    """
+    try:
+        return update_team_fields(team_id, unique_link=unique_link)
+    except IntegrityError as exc:
+        raise _account_conflict(exc) from exc
+
+
 def delete_cpo(cpo_id: str) -> bool:
     """Delete one login; if it was its team's last, delete the team too
     (menus, sessions and orders cascade). Returns False for an unknown id.

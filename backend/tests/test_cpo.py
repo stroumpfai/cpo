@@ -1559,3 +1559,83 @@ def test_pizzeria_url_accepts_null(client, seeded_config, cpo_headers):
     r = client.patch(f"/api/cpo/menus/{menu_id}", json={"pizzeria_url": None}, headers=cpo_headers)
     assert r.status_code == 200
     assert r.json()["pizzeria_url"] is None
+
+
+# ---------------------------------------------------------------------------
+# POST /api/cpo/unique-link/regenerate
+# ---------------------------------------------------------------------------
+
+def test_regenerate_link_returns_a_new_link(client, seeded_config, cpo_headers):
+    old = seeded_config["team"].unique_link
+    r = client.post("/api/cpo/unique-link/regenerate", headers=cpo_headers)
+    assert r.status_code == 200
+    new = r.json()["unique_link"]
+    assert new != old
+    assert len(new) >= 16 and new.isalnum()
+    assert client.get("/api/cpo/me", headers=cpo_headers).json()["unique_link"] == new
+
+
+def test_regenerate_link_old_link_stops_working_new_one_works(
+    client, seeded_config, cpo_headers
+):
+    old = seeded_config["team"].unique_link
+    assert client.get(f"/api/orders/{old}").status_code == 200
+
+    new = client.post("/api/cpo/unique-link/regenerate", headers=cpo_headers).json()["unique_link"]
+
+    assert client.get(f"/api/orders/{old}").status_code == 404
+    assert client.get(f"/api/orders/{new}").status_code == 200
+    submit = client.post(
+        f"/api/orders/{old}/submit",
+        json={"member_name": "Mallory", "items": []},
+    )
+    assert submit.status_code in (404, 422)
+
+
+def test_regenerate_link_is_shared_by_the_whole_team(
+    client, seeded_config, second_team_member, cpo_headers, second_team_member_headers
+):
+    new = client.post("/api/cpo/unique-link/regenerate", headers=cpo_headers).json()["unique_link"]
+    me = client.get("/api/cpo/me", headers=second_team_member_headers).json()
+    assert me["unique_link"] == new
+
+
+def test_regenerate_link_leaves_other_teams_alone(client, seeded_config, cpo_headers, admin_headers):
+    other = client.post(
+        "/api/admin/cpos",
+        json={"username": "mary", "email": "mary@example.com",
+              "team_name": "Design", "initial_password": "DesignTeamPass88"},  # NOSONAR
+        headers=admin_headers,
+    ).json()
+    client.post("/api/cpo/unique-link/regenerate", headers=cpo_headers)
+    assert client.get(f"/api/orders/{other['unique_link']}").status_code == 200
+
+
+def test_regenerate_link_retries_on_a_collision(client, seeded_config, cpo_headers, monkeypatch):
+    """The drawn link already belongs to another team: draw again, never fail
+    and never hand out a link that resolves to someone else's team."""
+    from models import CPORecord, TeamRecord
+    from services import cpo_service
+
+    now = datetime.now(tz=timezone.utc)
+    storage.insert_team_with_cpo(
+        TeamRecord(id="t2", team_name="Other", unique_link="TAKENtakenTAKEN12", created_at=now),
+        CPORecord(id=new_id(), team_id="t2", username="bob", email="bob@example.com",
+                  password_hash="x", created_at=now),
+    )
+    links = iter(["TAKENtakenTAKEN12", "FRESHfreshFRESH12"])
+    monkeypatch.setattr(cpo_service, "generate_link", lambda: next(links))
+
+    r = client.post("/api/cpo/unique-link/regenerate", headers=cpo_headers)
+
+    assert r.status_code == 200
+    assert r.json()["unique_link"] == "FRESHfreshFRESH12"
+    assert storage.find_team_by_link("TAKENtakenTAKEN12").id == "t2"
+
+
+def test_regenerate_link_requires_cpo(client, seeded_config, admin_headers):
+    assert client.post("/api/cpo/unique-link/regenerate", headers=admin_headers).status_code == 403
+
+
+def test_regenerate_link_requires_auth(client, seeded_config):
+    assert client.post("/api/cpo/unique-link/regenerate").status_code == 401

@@ -70,7 +70,7 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 - **Rate limiting**: Max 1 order submission per IP per 5 seconds (HTTP 429 if exceeded)
 - **Login limits**: 5 attempts per IP per minute, plus 10 *failed* password checks per account per 15 minutes regardless of IP (`backend/login_guard.py`). The account limit covers every password check — login, both change-password endpoints, and the own-password confirmation on teammate reset/removal — and answers 429 `too_many_logins` even for the right password and for unknown usernames. A password reset by an admin or teammate lifts it
 - **IP tracking**: CPO sees client IP in order summary (identifies coordinated spam)
-- **Session link**: Random alphanumeric 16+ chars, unique per team (prevents guessing)
+- **Session link**: Random alphanumeric 16+ chars, unique per team (prevents guessing); any CPO of the team can replace it from Settings if it leaks
 - **Password hashing**: bcrypt, minimum 10 rounds
 - **Input validation**: Sanitize all user inputs; validate pizza prices ≥ 0.01, name/pizza name required
 
@@ -169,7 +169,7 @@ cpo/
 | `/dashboard/menus` | Menus | CPO JWT | Manage menus: create/rename/delete/set-default; per-menu item editor (add/edit/delete items, website URL, export/import). `/dashboard/pizzas` redirects here |
 | `/dashboard/stats` | CPOStats | CPO JWT | Team statistics: last 5 sessions (any status) with item counts, per-menu top 3 plates/people, general totals (sessions, distinct members/plates, per-menu use count), "Reset counters" action |
 | `/dashboard/team` | TeamMembers | CPO JWT | Self-service peer management: list teammates (own row marked "you"), reset a teammate's password, remove a teammate or leave (blocked when only one remains) — both ask for the acting CPO's own password inline, generate/copy/revoke invite links |
-| `/dashboard/settings` | CPOSettings | CPO JWT | Team settings (name, currency, member identifier) and a personal "Your preferences" card holding the UI language; separate "Change password" form (that one signs you out, the settings above do not) |
+| `/dashboard/settings` | CPOSettings | CPO JWT | Team settings (name, currency, member identifier) and a personal "Your preferences" card holding the UI language; an "Order link" card showing the public link with a "Generate a new link" action (confirm dialog, takes effect at once); separate "Change password" form (that one signs you out, the settings above do not) |
 | `/orders/:link` | TeamOrderPage | none | Team member: enter name **or email** (per the team's `member_identifier`), pick pizza, add to cart, submit; the value is remembered in localStorage per team link, with a "not you? clear" link; shows session status; language switcher in the header |
 | `/join/:token` | JoinPage | none | Invite redemption: shows the inviting team's name, then username/email/password signup; on success the new CPO is auto-logged-in and lands on `/dashboard`. 404 view for an unknown, expired or already-used token |
 
@@ -196,6 +196,7 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 - `GET /api/cpo/team-members` — teammates (own row flagged `is_self`); `DELETE /api/cpo/team-members/{id}` — remove one (409 on the team's last member; JSON body `{current_password}`); `POST /api/cpo/team-members/{id}/reset-password` — peer reset (`{current_password, new_password}`). `current_password` is the caller's own; wrong → 401 `current_password_incorrect`
 - `GET/POST /api/cpo/team-invites`, `DELETE /api/cpo/team-invites/{id}` — create/list/revoke invite links (list shows pending only: unused and unexpired)
 - `PATCH /api/cpo/team-name`, `PATCH /api/cpo/currency` — team settings
+- `POST /api/cpo/unique-link/regenerate` — replace the team's public order link with a fresh random one (returns the refreshed `CPOResponse`). The old link 404s immediately, including for a session that is open; nothing else about the team changes
 - `PATCH /api/cpo/member-identifier` — what the public form asks members for (`"name" | "email"`; 422 on any other value)
 - `PATCH /api/cpo/allow-multiple-menus` — whether a session can serve more than one menu at once (bool); default off, preserves the single-menu flow for every team that never touches it
 - `PATCH /api/cpo/language` — this login's own UI language (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`; `null` = follow the browser, 422 on any other value); updates by `user_id`, not `team_id`, and returns the refreshed `CPOResponse`

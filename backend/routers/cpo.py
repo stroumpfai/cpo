@@ -55,6 +55,12 @@ def change_password(body: ChangePasswordRequest, user: CPO):
     cpo_service.change_password(user.user_id, body.current_password, body.new_password)
 
 
+@router.post("/unique-link/regenerate", response_model=CPOResponse)
+def regenerate_unique_link(user: CPO):
+    cpo_service.regenerate_link(user.team_id)
+    return cpo_service.get_profile(user.user_id)
+
+
 @router.patch("/currency", response_model=CPOResponse)
 def update_currency(body: UpdateCurrencyRequest, user: CPO):
     cpo_service.update_currency(user.team_id, body.currency)
