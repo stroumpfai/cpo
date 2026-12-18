@@ -310,10 +310,10 @@ def test_invite_invalid(client, seeded_config):
 
 
 def test_invite_used(client, seeded_config, cpo_headers, monkeypatch):
-    """Only reachable when two redemptions race — mark_invite_used returning
+    """Only reachable when two redemptions race — storage_redeem_invite returning
     False is exactly what the loser of that race sees."""
     token = client.post("/api/cpo/team-invites", headers=cpo_headers).json()["token"]
-    monkeypatch.setattr(team_service, "mark_invite_used", lambda *a, **kw: False)
+    monkeypatch.setattr(team_service, "storage_redeem_invite", lambda *a, **kw: False)
     r = client.post(
         f"/api/join/{token}",
         json={"username": "jane", "email": "jane@example.com", "password": "joiner4711"},

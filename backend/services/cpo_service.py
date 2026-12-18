@@ -29,10 +29,10 @@ from storage import (
     list_sessions,
     load_config,
     load_session,
-    save_config,
     save_menu,
     save_session,
     set_default_menu as storage_set_default_menu,
+    set_cpo_password,
     set_order_received_for_cpo,
     update_cpo_fields,
     update_team_fields,
@@ -158,9 +158,17 @@ def change_password(cpo_id: str, current_password: str, new_password: str) -> No
             message="Current password is incorrect.",
         )
     validate_password(new_password, cpo.username)
-    cpo.password_hash = hash_password(new_password)
-    cpo.token_version += 1
-    save_config(cfg)
+    # expected_hash: only applies while the password just verified is still
+    # the stored one — a reset that landed in between is not overwritten.
+    updated = set_cpo_password(
+        cpo_id, hash_password(new_password), expected_hash=cpo.password_hash
+    )
+    if updated is None:
+        raise AppError(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="current_password_incorrect",
+            message="Current password is incorrect.",
+        )
 
 
 # ---------------------------------------------------------------------------

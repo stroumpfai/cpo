@@ -15,14 +15,65 @@ from models import (
     TeamRecord,
 )
 from password_policy import validate_password
-from storage import delete_admin as storage_delete_admin
-from storage import insert_admin, list_session_stats, load_config, save_config, update_admin_fields
+from storage import (
+    AccountConflict,
+    delete_admin as storage_delete_admin,
+    delete_cpo as storage_delete_cpo,
+    insert_admin,
+    insert_team_with_cpo,
+    list_session_stats,
+    load_config,
+    set_admin_password,
+    set_cpo_email,
+    set_cpo_password,
+    update_admin_fields,
+    update_team_fields,
+)
 from utils import compute_session_status, generate_link, hash_password, new_id, verify_password
 
 _NOT_FOUND = "CPO not found"
 _TEAM_NOT_FOUND = "Team not found"
 _ADMIN_NOT_FOUND = "Admin not found"
 _USERNAME_EXISTS = "Username already exists"
+
+
+def _cpo_not_found() -> AppError:
+    return AppError(
+        status_code=status.HTTP_404_NOT_FOUND,
+        code="cpo_not_found",
+        message=_NOT_FOUND,
+    )
+
+
+def _admin_not_found() -> AppError:
+    return AppError(
+        status_code=status.HTTP_404_NOT_FOUND,
+        code="admin_not_found",
+        message=_ADMIN_NOT_FOUND,
+    )
+
+
+def conflict_error(conflict: AccountConflict) -> AppError:
+    """The 409 for a duplicate the database caught — the pre-checks in this
+    module run before the write, so two simultaneous requests can both pass
+    them; the unique constraints then reject the second."""
+    if conflict.field == "email":
+        return AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="email_exists",
+            message="Email already exists",
+        )
+    return AppError(
+        status_code=status.HTTP_409_CONFLICT,
+        code="username_exists",
+        message=_USERNAME_EXISTS,
+    )
+
+
+def _member_response(cpo: CPORecord) -> TeamMemberResponse:
+    return TeamMemberResponse(
+        id=cpo.id, username=cpo.username, email=cpo.email, created_at=cpo.created_at
+    )
 
 
 def username_taken(cfg, username: str) -> bool:
@@ -113,25 +164,30 @@ def create_cpo(username: str, email: str, team_name: str, initial_password: str)
 
     validate_password(initial_password, username)
 
-    existing_links = {t.unique_link for t in cfg.teams}
-    link = generate_link()
-    while link in existing_links:
-        link = generate_link()
-
+    password_hash = hash_password(initial_password)
     now = datetime.now(tz=timezone.utc)
-    team = TeamRecord(id=new_id(), team_name=team_name, unique_link=link, created_at=now)
-    cpo = CPORecord(
-        id=new_id(),
-        team_id=team.id,
-        username=username,
-        email=email,
-        password_hash=hash_password(initial_password),
-        created_at=now,
-    )
-    cfg.teams.append(team)
-    cfg.cpos.append(cpo)
-    save_config(cfg)
-    return _team_to_response(team, [cpo])
+    # A link collision is ~1 in 10^28; the unique constraint catches it and a
+    # fresh link is drawn. Username/email conflicts are not retried.
+    for _ in range(3):
+        team = TeamRecord(
+            id=new_id(), team_name=team_name, unique_link=generate_link(), created_at=now
+        )
+        cpo = CPORecord(
+            id=new_id(),
+            team_id=team.id,
+            username=username,
+            email=email,
+            password_hash=password_hash,
+            created_at=now,
+        )
+        try:
+            insert_team_with_cpo(team, cpo)
+        except AccountConflict as conflict:
+            if conflict.field == "unique_link":
+                continue
+            raise conflict_error(conflict) from conflict
+        return _team_to_response(team, [cpo])
+    raise RuntimeError("Could not generate a unique team link")
 
 
 def update_cpo_email(cpo_id: str, email: str) -> TeamMemberResponse:
@@ -149,23 +205,24 @@ def update_cpo_email(cpo_id: str, email: str) -> TeamMemberResponse:
             code="email_exists",
             message="Email already exists",
         )
-    cpo.email = email
-    save_config(cfg)
-    return TeamMemberResponse(id=cpo.id, username=cpo.username, email=cpo.email, created_at=cpo.created_at)
+    try:
+        updated = set_cpo_email(cpo_id, email)
+    except AccountConflict as conflict:
+        raise conflict_error(conflict) from conflict
+    if updated is None:
+        raise _cpo_not_found()
+    return _member_response(updated)
 
 
 def update_team_name(team_id: str, team_name: str) -> AdminTeamResponse:
-    cfg = load_config()
-    team = next((t for t in cfg.teams if t.id == team_id), None)
+    team = update_team_fields(team_id, team_name=team_name)
     if team is None:
         raise AppError(
             status_code=status.HTTP_404_NOT_FOUND,
             code="team_not_found",
             message=_TEAM_NOT_FOUND,
         )
-    team.team_name = team_name
-    save_config(cfg)
-    members = [c for c in cfg.cpos if c.team_id == team_id]
+    members = [c for c in load_config().cpos if c.team_id == team_id]
     return _team_to_response(team, members)
 
 
@@ -173,18 +230,8 @@ def delete_cpo(cpo_id: str) -> None:
     """Delete a single CPO login. Deleting a team's last login deletes the
     whole team (menus/sessions/orders cascade) — same as the old single-CPO
     behavior; deleting one of several logins just removes that login."""
-    cfg = load_config()
-    cpo = next((c for c in cfg.cpos if c.id == cpo_id), None)
-    if cpo is None:
-        raise AppError(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="cpo_not_found",
-            message=_NOT_FOUND,
-        )
-    cfg.cpos = [c for c in cfg.cpos if c.id != cpo_id]
-    if not any(c.team_id == cpo.team_id for c in cfg.cpos):
-        cfg.teams = [t for t in cfg.teams if t.id != cpo.team_id]
-    save_config(cfg)
+    if not storage_delete_cpo(cpo_id):
+        raise _cpo_not_found()
 
 
 def reset_password(cpo_id: str, new_password: str) -> TeamMemberResponse:
@@ -197,10 +244,10 @@ def reset_password(cpo_id: str, new_password: str) -> TeamMemberResponse:
             message=_NOT_FOUND,
         )
     validate_password(new_password, cpo.username)
-    cpo.password_hash = hash_password(new_password)
-    cpo.token_version += 1
-    save_config(cfg)
-    return TeamMemberResponse(id=cpo.id, username=cpo.username, email=cpo.email, created_at=cpo.created_at)
+    updated = set_cpo_password(cpo_id, hash_password(new_password))
+    if updated is None:
+        raise _cpo_not_found()
+    return _member_response(updated)
 
 
 # ---------------------------------------------------------------------------
@@ -260,11 +307,14 @@ def create_admin(username: str, initial_password: str) -> AdminRecord:
             message=_USERNAME_EXISTS,
         )
     validate_password(initial_password, username)
-    return insert_admin(
-        username=username,
-        password_hash=hash_password(initial_password),
-        created_at=datetime.now(tz=timezone.utc).isoformat(),
-    )
+    try:
+        return insert_admin(
+            username=username,
+            password_hash=hash_password(initial_password),
+            created_at=datetime.now(tz=timezone.utc).isoformat(),
+        )
+    except AccountConflict as conflict:
+        raise conflict_error(conflict) from conflict
 
 
 def delete_admin(actor_id: int, admin_id: int) -> None:
@@ -282,7 +332,16 @@ def delete_admin(actor_id: int, admin_id: int) -> None:
             code="last_admin",
             message="Cannot delete the last admin account",
         )
-    storage_delete_admin(admin_id)
+    # The storage DELETE re-checks "not the last admin" atomically; the check
+    # above only produces the right error in the common case.
+    if not storage_delete_admin(admin_id):
+        if any(a.id == admin_id for a in load_config().admins):
+            raise AppError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="last_admin",
+                message="Cannot delete the last admin account",
+            )
+        raise _admin_not_found()
 
 
 def reset_admin_password(actor_id: int, admin_id: int, new_password: str) -> AdminRecord:
@@ -295,10 +354,10 @@ def reset_admin_password(actor_id: int, admin_id: int, new_password: str) -> Adm
             message="Use change password to update your own password",
         )
     validate_password(new_password, admin.username)
-    admin.password_hash = hash_password(new_password)
-    admin.token_version += 1
-    save_config(cfg)
-    return admin
+    updated = set_admin_password(admin_id, hash_password(new_password))
+    if updated is None:
+        raise _admin_not_found()
+    return updated
 
 
 def change_admin_password(admin_id: int, current_password: str, new_password: str) -> None:
@@ -311,6 +370,14 @@ def change_admin_password(admin_id: int, current_password: str, new_password: st
             message="Current password is incorrect.",
         )
     validate_password(new_password, admin.username)
-    admin.password_hash = hash_password(new_password)
-    admin.token_version += 1
-    save_config(cfg)
+    # expected_hash: only applies while the password just verified is still
+    # the stored one — a reset that landed in between is not overwritten.
+    updated = set_admin_password(
+        admin_id, hash_password(new_password), expected_hash=admin.password_hash
+    )
+    if updated is None:
+        raise AppError(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="current_password_incorrect",
+            message="Current password is incorrect.",
+        )

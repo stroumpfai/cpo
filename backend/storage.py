@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.sqlite import insert
 
 import schema as S
@@ -110,6 +111,18 @@ def load_config() -> ConfigFile:
 
 
 def save_config(cfg: ConfigFile) -> None:
+    """Write a whole config snapshot. Seeding only — tests and fixtures.
+
+    NEVER call this from a request handler or a service. It is a
+    read-modify-write of every account at once: it upserts each row from the
+    caller's snapshot and deletes the logins and teams the snapshot does not
+    contain. A request that loaded its snapshot before another request
+    committed therefore reverts that request's password change (bringing back
+    the old hash and token_version) or deletes the team or login it created —
+    and password hashing keeps that window open for hundreds of milliseconds.
+    Account changes go through the single-row functions below instead;
+    tests/test_storage.py fails if a service or router references this name.
+    """
     with get_engine().begin() as conn:
         # Admins are only upserted, never delete-synced: a stale in-memory
         # config must not silently drop admin accounts. Deletion goes through
@@ -187,16 +200,22 @@ def update_admin_fields(admin_id: int, **fields) -> Optional[AdminRecord]:
 
 
 def insert_admin(username: str, password_hash: str, created_at: str) -> AdminRecord:
-    """Insert a new admin, letting SQLite assign the id."""
-    with get_engine().begin() as conn:
-        result = conn.execute(
-            S.admins.insert().values(
-                username=username,
-                password_hash=password_hash,
-                created_at=created_at,
+    """Insert a new admin, letting SQLite assign the id.
+
+    Raises AccountConflict("username") on a duplicate username.
+    """
+    try:
+        with get_engine().begin() as conn:
+            result = conn.execute(
+                S.admins.insert().values(
+                    username=username,
+                    password_hash=password_hash,
+                    created_at=created_at,
+                )
             )
-        )
-        admin_id = result.inserted_primary_key[0]
+            admin_id = result.inserted_primary_key[0]
+    except IntegrityError as exc:
+        raise _account_conflict(exc) from exc
     return AdminRecord(
         id=admin_id,
         username=username,
@@ -206,8 +225,155 @@ def insert_admin(username: str, password_hash: str, created_at: str) -> AdminRec
 
 
 def delete_admin(admin_id: int) -> bool:
+    """Delete one admin unless it is the last one.
+
+    The "more than one admin" guard is part of the DELETE itself, so two
+    admins deleting each other at the same moment cannot leave zero admins.
+    Returns False when nothing was deleted (unknown id, or the last admin).
+    """
+    remaining = select(func.count()).select_from(S.admins).scalar_subquery()
     with get_engine().begin() as conn:
-        result = conn.execute(delete(S.admins).where(S.admins.c.id == admin_id))
+        result = conn.execute(
+            delete(S.admins).where(S.admins.c.id == admin_id, remaining > 1)
+        )
+    return result.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Account writes (single-row)
+#
+# Each function is one transaction that touches only the rows it names, and
+# every transaction starts with its write, so SQLite's writer lock serializes
+# it against the others. Nothing here writes back a snapshot read earlier.
+# ---------------------------------------------------------------------------
+
+class AccountConflict(Exception):
+    """A database constraint rejected an account write.
+
+    `field` names what collided: "username", "email", "unique_link", or
+    "team" when the team the login belongs to no longer exists.
+    """
+
+    def __init__(self, field: str):
+        super().__init__(field)
+        self.field = field
+
+
+def _account_conflict(exc: IntegrityError) -> AccountConflict:
+    message = str(exc.orig).lower()
+    if "foreign key" in message:
+        return AccountConflict("team")
+    for field in ("username", "email", "unique_link"):
+        if f".{field}" in message:
+            return AccountConflict(field)
+    raise exc
+
+
+def _set_password(table, model_cls, where: list, password_hash: str, expected_hash):
+    """Store a new hash and bump token_version in a single UPDATE.
+
+    token_version is incremented in SQL (not from a value read earlier), so
+    concurrent changes each revoke the tokens issued before them. With
+    expected_hash the UPDATE only applies while the row still holds the hash
+    the caller verified the current password against.
+    """
+    if expected_hash is not None:
+        where = [*where, table.c.password_hash == expected_hash]
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            update(table)
+            .where(*where)
+            .values(password_hash=password_hash, token_version=table.c.token_version + 1)
+            .returning(*table.c)
+        ).first()
+    return model_cls.model_validate(dict(row._mapping)) if row else None
+
+
+def set_cpo_password(
+    cpo_id: str,
+    password_hash: str,
+    *,
+    team_id: Optional[str] = None,
+    expected_hash: Optional[str] = None,
+) -> Optional[CPORecord]:
+    """Change one login's password and revoke its tokens.
+
+    team_id restricts the change to a login of that team (peer reset).
+    Returns the refreshed record, or None if no row matched.
+    """
+    where = [S.cpos.c.id == cpo_id]
+    if team_id is not None:
+        where.append(S.cpos.c.team_id == team_id)
+    return _set_password(S.cpos, CPORecord, where, password_hash, expected_hash)
+
+
+def set_admin_password(
+    admin_id: int, password_hash: str, *, expected_hash: Optional[str] = None
+) -> Optional[AdminRecord]:
+    """Change one admin's password and revoke its tokens — see set_cpo_password."""
+    return _set_password(
+        S.admins, AdminRecord, [S.admins.c.id == admin_id], password_hash, expected_hash
+    )
+
+
+def insert_team_with_cpo(team: TeamRecord, cpo: CPORecord) -> None:
+    """Insert a new team and its first login, both or neither.
+
+    Raises AccountConflict on a duplicate username, email or link.
+    """
+    try:
+        with get_engine().begin() as conn:
+            conn.execute(S.teams.insert().values(**team.model_dump(mode="json")))
+            conn.execute(S.cpos.insert().values(**cpo.model_dump(mode="json")))
+    except IntegrityError as exc:
+        raise _account_conflict(exc) from exc
+
+
+def set_cpo_email(cpo_id: str, email: str) -> Optional[CPORecord]:
+    """Change one login's email. Raises AccountConflict("email") on a duplicate."""
+    try:
+        return update_cpo_fields(cpo_id, email=email)
+    except IntegrityError as exc:
+        raise _account_conflict(exc) from exc
+
+
+def delete_cpo(cpo_id: str) -> bool:
+    """Delete one login; if it was its team's last, delete the team too
+    (menus, sessions and orders cascade). Returns False for an unknown id.
+
+    The team is only removed while it has no login left, checked inside the
+    same transaction — a login that joined just before is not swept away.
+    """
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            delete(S.cpos).where(S.cpos.c.id == cpo_id).returning(S.cpos.c.team_id)
+        ).first()
+        if row is None:
+            return False
+        has_login = select(S.cpos.c.id).where(S.cpos.c.team_id == row.team_id).exists()
+        conn.execute(delete(S.teams).where(S.teams.c.id == row.team_id, ~has_login))
+    return True
+
+
+def delete_team_member(team_id: str, cpo_id: str) -> bool:
+    """Delete one login of a team unless it is the team's last.
+
+    The guard is part of the DELETE, so two teammates removing each other at
+    the same moment cannot leave the team without a login. Returns False when
+    nothing was deleted (not a member of that team, or the last member).
+    """
+    members = (
+        select(func.count())
+        .select_from(S.cpos)
+        .where(S.cpos.c.team_id == team_id)
+        .scalar_subquery()
+    )
+    with get_engine().begin() as conn:
+        result = conn.execute(
+            delete(S.cpos).where(
+                S.cpos.c.id == cpo_id, S.cpos.c.team_id == team_id, members > 1
+            )
+        )
     return result.rowcount > 0
 
 
@@ -744,3 +910,28 @@ def mark_invite_used(invite_id: str, used_at: str) -> bool:
             .values(used_at=used_at)
         )
     return result.rowcount > 0
+
+
+def redeem_invite(invite_id: str, used_at: str, cpo: CPORecord) -> bool:
+    """Mark an invite used and insert the login it creates, both or neither.
+
+    Single-use and race-safe: the UPDATE only matches while used_at is still
+    NULL, so of two simultaneous redemptions one gets False. If the insert
+    is rejected (AccountConflict) the invite is rolled back to unused.
+    """
+    try:
+        with get_engine().begin() as conn:
+            result = conn.execute(
+                update(S.team_invites)
+                .where(
+                    S.team_invites.c.id == invite_id,
+                    S.team_invites.c.used_at.is_(None),
+                )
+                .values(used_at=used_at)
+            )
+            if result.rowcount == 0:
+                return False
+            conn.execute(S.cpos.insert().values(**cpo.model_dump(mode="json")))
+    except IntegrityError as exc:
+        raise _account_conflict(exc) from exc
+    return True
