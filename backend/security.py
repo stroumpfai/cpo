@@ -25,37 +25,42 @@ AUTH_COOKIE_NAME = "cpo_token"
 # ---------------------------------------------------------------------------
 
 _SSE_TOKEN_TTL = 60  # seconds — enough for the browser to open the connection
-# token -> (user_id, monotonic expiry). In-process only — assumes a single
+# token -> (user_id, token_version, monotonic expiry). In-process only — assumes a single
 # uvicorn process (see the Dockerfile CMD comment); a token issued by one
 # worker/replica would not be recognized by another.
-_sse_tokens: dict[str, tuple[str, float]] = {}
+_sse_tokens: dict[str, tuple[str, int, float]] = {}
 
 
-def issue_sse_token(user_id: str) -> str:
-    """Create a one-time SSE token valid for _SSE_TOKEN_TTL seconds."""
+def issue_sse_token(user_id: str, version: int) -> str:
+    """Create a one-time SSE token valid for _SSE_TOKEN_TTL seconds.
+
+    It remembers the token_version of the session that asked for it, so the
+    stream it opens is tied to that session like any other request.
+    """
     _evict_sse_tokens()
     token = secrets.token_urlsafe(32)
-    _sse_tokens[token] = (user_id, time.monotonic() + _SSE_TOKEN_TTL)
+    _sse_tokens[token] = (user_id, version, time.monotonic() + _SSE_TOKEN_TTL)
     return token
 
 
 def _evict_sse_tokens() -> None:
     now = time.monotonic()
-    expired = [t for t, (_, exp) in _sse_tokens.items() if now > exp]
+    expired = [t for t, (_, _, exp) in _sse_tokens.items() if now > exp]
     for t in expired:
         del _sse_tokens[t]
 
 
-def _consume_sse_token(token: str) -> str:
-    """Validate and delete the token, returning user_id. Raises 401 on failure."""
+def _consume_sse_token(token: str) -> tuple[str, int]:
+    """Validate and delete the token, returning (user_id, token_version).
+    Raises 401 on failure."""
     _evict_sse_tokens()
     entry = _sse_tokens.pop(token, None)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired SSE token")
-    user_id, exp = entry
+    user_id, version, exp = entry
     if time.monotonic() > exp:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired SSE token")
-    return user_id
+    return user_id, version
 
 _bearer          = HTTPBearer(auto_error=True)
 _bearer_optional = HTTPBearer(auto_error=False)   # for SSE (no custom headers in EventSource)
@@ -71,6 +76,31 @@ def create_token(user_id: str, role: Literal["admin", "cpo"], version: int = 0) 
     exp = datetime.now(tz=timezone.utc) + timedelta(days=JWT_EXPIRY_DAYS)
     payload = {"sub": user_id, "role": role, "exp": exp, "ver": version}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def revoke_token(token: str | None) -> None:
+    """Sign out the account a token belongs to — everywhere, not just here.
+
+    Used by logout: clearing the cookie only makes this browser forget the
+    token, while a copy of it would stay valid until it expires. Bumping
+    token_version makes the server refuse it. There is one version per
+    account, so the account's other devices are signed out as well.
+
+    Best effort and silent: a missing, malformed, expired or already-revoked
+    token changes nothing.
+    """
+    if not token:
+        return
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        role, version = payload["role"], int(payload.get("ver", 0))
+        account_id = int(payload["sub"]) if role == "admin" else payload["sub"]
+    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError):
+        return
+    if role not in ("admin", "cpo"):
+        return
+    from storage import revoke_tokens
+    revoke_tokens(role, account_id, version)
 
 
 # ---------------------------------------------------------------------------
@@ -151,15 +181,10 @@ def require_cpo_sse(
 ) -> CurrentUser:
     """Accepts a short-lived SSE token (?token=), a Bearer JWT, or the auth cookie."""
     if token:
-        user_id = _consume_sse_token(token)
-        # No token_version check here: the one-time token itself is proof of a
-        # very recent require_cpo() pass (see /sessions/{id}/sse-token) — only
-        # team_id needs resolving for the downstream team-scoped storage calls.
-        from storage import load_config
-        cpo = next((c for c in load_config().cpos if c.id == user_id), None)
-        if cpo is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=_REVOKED_DETAIL)
-        return CurrentUser(user_id=user_id, role="cpo", team_id=cpo.team_id)
+        user_id, version = _consume_sse_token(token)
+        # Same check as require_cpo: the login must still exist and still be
+        # at the version the token was issued for (not signed out since).
+        return require_cpo(CurrentUser(user_id=user_id, role="cpo", version=version))
     jwt_token = creds.credentials if creds else cpo_token
     if jwt_token:
         payload = _decode(jwt_token)

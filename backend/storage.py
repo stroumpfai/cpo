@@ -316,6 +316,44 @@ def set_admin_password(
     )
 
 
+def _account_table(role: str):
+    if role == "admin":
+        return S.admins
+    if role == "cpo":
+        return S.cpos
+    raise ValueError(f"Unknown role: {role}")
+
+
+def revoke_tokens(role: str, account_id, expected_version: int) -> bool:
+    """Sign an account out everywhere by bumping its token_version.
+
+    Only applies while the account is still at expected_version — the version
+    inside the token being signed out — so an old, already-revoked token
+    cannot be replayed to sign out the sessions that replaced it.
+    """
+    table = _account_table(role)
+    with get_engine().begin() as conn:
+        result = conn.execute(
+            update(table)
+            .where(table.c.id == account_id, table.c.token_version == expected_version)
+            .values(token_version=table.c.token_version + 1)
+        )
+    return result.rowcount > 0
+
+
+def get_cpo_token_version(cpo_id: str) -> Optional[int]:
+    """One login's current token_version, or None if the login is gone.
+
+    A single-column read for callers that re-check a session often (open
+    dashboard streams) and should not load every account to do it.
+    """
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            select(S.cpos.c.token_version).where(S.cpos.c.id == cpo_id)
+        ).first()
+    return row.token_version if row else None
+
+
 def insert_team_with_cpo(team: TeamRecord, cpo: CPORecord) -> None:
     """Insert a new team and its first login, both or neither.
 

@@ -6,6 +6,7 @@ from typing import AsyncGenerator
 from fastapi import status
 
 import login_guard
+from config import SSE_MAX_STREAMS_PER_LOGIN, SSE_RECHECK_SECONDS
 from error_codes import AppError
 from models import (
     CPOResponse,
@@ -25,6 +26,7 @@ from storage import (
     create_menu as storage_create_menu,
     delete_menu as storage_delete_menu,
     delete_order_for_cpo,
+    get_cpo_token_version,
     get_default_menu,
     get_menu,
     list_menus,
@@ -583,19 +585,80 @@ def close_session(team_id: str, session_id: str) -> dict:
 # SSE streaming
 # ---------------------------------------------------------------------------
 
-async def session_sse_events(team_id: str, session_id: str) -> AsyncGenerator[str, None]:
+# Open dashboard streams per login. In-process only — assumes a single
+# uvicorn process, like the rate limits.
+_open_streams: dict[str, int] = {}
+
+
+def check_stream_capacity(cpo_id: str) -> None:
+    """Raise 429 if this login already holds its maximum of open streams."""
+    if _open_streams.get(cpo_id, 0) >= SSE_MAX_STREAMS_PER_LOGIN:
+        raise AppError(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            code="too_many_streams",
+            message="Too many live dashboards open for this account.",
+        )
+
+
+async def session_sse_events(
+    team_id: str,
+    session_id: str,
+    *,
+    cpo_id: str | None = None,
+    token_version: int = 0,
+) -> AsyncGenerator[str, None]:
     """
     Async generator that yields SSE-formatted strings.
 
     Polls the session file every second and emits an "update" event whenever
     the order count or status changes.  Terminates (and emits "session_closed")
     once the session is past its grace period.
+
+    With cpo_id the stream belongs to that login: it counts against the
+    login's limit of open streams, and it ends as soon as the login is signed
+    out (token_version no longer matches) or deleted.
     """
+    if cpo_id is None:
+        async for chunk in _session_events(team_id, session_id, None, token_version):
+            yield chunk
+        return
+
+    # The slot is taken and released inside the generator, so a response that
+    # is never iterated cannot leak one.
+    if _open_streams.get(cpo_id, 0) >= SSE_MAX_STREAMS_PER_LOGIN:
+        yield "event: error\ndata: " + json.dumps({"message": "too many streams"}) + "\n\n"
+        return
+    _open_streams[cpo_id] = _open_streams.get(cpo_id, 0) + 1
+    try:
+        async for chunk in _session_events(team_id, session_id, cpo_id, token_version):
+            yield chunk
+    finally:
+        remaining = _open_streams.get(cpo_id, 1) - 1
+        if remaining > 0:
+            _open_streams[cpo_id] = remaining
+        else:
+            _open_streams.pop(cpo_id, None)
+
+
+async def _session_events(
+    team_id: str, session_id: str, cpo_id: str | None, token_version: int
+) -> AsyncGenerator[str, None]:
     from services.summary_service import build_summary
 
     last_hash: str | None = None
+    ticks = 0
 
     while True:
+        # Every SSE_RECHECK_SECONDS: is this login still signed in? Without
+        # it a stream opened before a logout, password change or removal
+        # from the team would keep delivering names and orders indefinitely.
+        if cpo_id is not None and ticks % SSE_RECHECK_SECONDS == 0:
+            current = await asyncio.to_thread(get_cpo_token_version, cpo_id)
+            if current is None or current != token_version:
+                yield "event: error\ndata: " + json.dumps({"message": "signed out"}) + "\n\n"
+                return
+        ticks += 1
+
         session = await asyncio.to_thread(load_session, team_id, session_id)
         if session is None:
             yield "event: error\ndata: " + json.dumps({"message": "session not found"}) + "\n\n"

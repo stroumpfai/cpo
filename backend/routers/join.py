@@ -19,4 +19,4 @@ def join_team(token: str, body: JoinTeamRequest, response: Response):
     cpo = team_service.redeem_invite(token, body.username, body.email, body.password)
     token_str = create_token(user_id=cpo.id, role="cpo", version=cpo.token_version)
     _set_auth_cookie(response, token_str)
-    return LoginResponse(token=token_str, role="cpo")
+    return LoginResponse(role="cpo")

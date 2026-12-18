@@ -329,6 +329,11 @@ export async function apiLogin(baseURL, username, password) {
     throw new Error(`apiLogin failed for "${username}" (${res.status}): ${text}`);
   }
 
-  const data = await res.json();
-  return data.token;
+  // The JWT is not in the response body — it is only set as the httpOnly
+  // auth cookie. Read it from there to use as a Bearer token while seeding.
+  const cookie = res.headers.getSetCookie().find((c) => c.startsWith('cpo_token='));
+  if (!cookie) {
+    throw new Error(`apiLogin for "${username}": no cpo_token cookie in the response`);
+  }
+  return cookie.split(';')[0].slice('cpo_token='.length).replace(/^"|"$/g, '');
 }

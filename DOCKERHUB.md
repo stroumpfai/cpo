@@ -37,7 +37,7 @@ docker run -d --name cpo \
   crocblanc/cpo:1.7.0
 ```
 
-`JWT_SECRET` is mandatory — the app refuses to start without it, by design. Keep the same value across restarts or every session token is invalidated.
+`JWT_SECRET` is mandatory and must be at least 32 characters — the app refuses to start without it, or with a shorter one, by design. Keep the same value across restarts or every session token is invalidated.
 
 `COOKIE_SECURE=false` is only for plain-HTTP local runs. Behind TLS, drop it (see [Behind a reverse proxy](#behind-a-reverse-proxy)).
 
@@ -52,7 +52,7 @@ services:
     volumes:
       - ./data:/app/data
     environment:
-      JWT_SECRET: change-me-to-a-long-random-secret
+      JWT_SECRET: "<64 random hex characters — see the command above>"
       # TRUSTED_PROXY: 172.18.0.2
     restart: unless-stopped
 ```
@@ -100,7 +100,7 @@ Everything is an environment variable.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `JWT_SECRET` | **yes** | — | HS256 signing key. No fallback: the app will not start without it |
+| `JWT_SECRET` | **yes** | — | HS256 signing key, at least 32 characters. No fallback: the app will not start without it |
 | `TRUSTED_PROXY` | behind a proxy: **yes** | — | Comma-separated proxy IPs/CIDRs. Enables `X-Forwarded-For` parsing |
 | `COOKIE_SECURE` | no | `true` | `Secure` flag on the auth cookie. `false` only for plain HTTP |
 | `ALLOWED_ORIGINS` | no | same-origin | Comma-separated CORS origins, e.g. `https://cpo.example.com` |

@@ -206,7 +206,9 @@ class LoginRequest(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    token: str
+    # The JWT is deliberately not in the body: it travels only in the
+    # httpOnly auth cookie, where page scripts cannot read it. Non-browser
+    # clients take it from the Set-Cookie header.
     role: Literal["admin", "cpo"]
     expires_in: int = 1209600   # 14 days in seconds
 

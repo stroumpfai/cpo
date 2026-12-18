@@ -71,7 +71,7 @@ def main():
         os.environ["DATABASE_PATH"] = args.db
     # backend/config.py requires JWT_SECRET at import; the database bootstrap
     # itself doesn't use it, so provide a placeholder if the env lacks one.
-    os.environ.setdefault("JWT_SECRET", "bootstrap-placeholder")
+    os.environ.setdefault("JWT_SECRET", "bootstrap-only-never-signs-a-token-0000")
 
     from sqlalchemy import func, select
 

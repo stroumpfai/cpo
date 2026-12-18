@@ -177,6 +177,7 @@
     "team_member_not_found": "Membre de l'équipe introuvable",
     "team_not_found": "Équipe introuvable",
     "too_many_logins": "Trop de tentatives de connexion",
+    "too_many_streams": "Trop de tableaux de bord en direct sont ouverts pour ce compte.",
     "use_change_password": "Utilisez « Changer le mot de passe » pour modifier votre propre mot de passe",
     "username_exists": "Ce nom d'utilisateur est déjà utilisé"
   },

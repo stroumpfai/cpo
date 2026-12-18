@@ -65,7 +65,7 @@ cp .env.example .env
 Edit `.env` and set a strong `JWT_SECRET`:
 
 ```
-JWT_SECRET=change-me-to-a-long-random-secret
+JWT_SECRET=<paste the output of the command below>
 ```
 
 See [Configuration](#configuration) for all options.
@@ -227,7 +227,7 @@ All configuration is via environment variables (`.env` file or passed directly t
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `JWT_SECRET` | **yes** | — (no default) | HS256 signing key. There is deliberately no fallback: the app refuses to start without it |
+| `JWT_SECRET` | **yes** | — (no default) | HS256 signing key, at least 32 characters. There is deliberately no fallback: the app refuses to start without it, with a shorter one, or with the `change-me…` placeholder |
 | `ALLOWED_ORIGINS` | no | same-origin | Comma-separated CORS origins (e.g. `https://cpo.example.com`) |
 | `TRUSTED_PROXY` | behind a proxy: **yes** | — | Comma-separated IPs of reverse proxies (enables `X-Forwarded-For` parsing). Without it, all requests appear to come from the proxy IP: rate limits become global (one user can block everyone) and per-order IP tracking is useless |
 | `COOKIE_SECURE` | no | `true` | `Secure` flag on the auth cookie. Leave on in production (TLS at the proxy); set `false` only for plain-HTTP local runs |
@@ -342,7 +342,7 @@ or stop the container and copy `cpo.db*` (including the `-wal` file).
 - **SQLite, single file** — no database server; survives restarts via the volume mount; WAL mode keeps the live dashboard reads unblocked during order writes; ready for joins (statistics, multiple menus per team)
 - **SSE, not polling** — the CPO dashboard subscribes to `GET /api/cpo/sessions/{id}/summary/sse`; orders from team members push events within ~1 second
 - **Rate limiting in-process** — 1 order submission per IP per 5 seconds; resets on container restart (acceptable for MVP)
-- **JWT in an HttpOnly cookie** — 14-day tokens; logout clears the cookie server-side. The admin and CPO guards re-check a `token_version` claim against the database, so a password change or reset revokes tokens already issued
+- **JWT in an HttpOnly cookie** — 14-day tokens; logout revokes the token on the server (for every device of that login) and clears the cookie. The admin and CPO guards re-check a `token_version` claim against the database, so a password change or reset revokes tokens already issued
 - **Teams own the data, logins are separate** — every menu/session/order is scoped by `team_id`, not by the login that created it, so any of a team's CPOs sees the same board
 
 ---
@@ -402,7 +402,7 @@ Full spec in [`spec/specification.md`](spec/specification.md).
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/auth/login` | none | Returns JWT + role |
+| `POST` | `/api/auth/login` | none | Sets the JWT as an HttpOnly cookie; the body holds `role` and `expires_in` only |
 | `POST` | `/api/auth/logout` | none | Clears the auth cookie |
 | `GET` | `/api/version` | any login | Running version + commit (drives the version label) |
 | `GET` | `/api/admin/cpos` | admin | List teams, each with its CPO logins nested |

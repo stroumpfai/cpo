@@ -66,7 +66,7 @@ def test_admin_login_success(client, isolated_config):
     assert r.status_code == 200
     body = r.json()
     assert body["role"] == "admin"
-    assert "token" in body
+    assert "token" not in body   # the JWT travels only in the httpOnly cookie
     assert body["expires_in"] == 1209600
 
 
@@ -84,7 +84,7 @@ def test_cpo_login_success(client):
     assert r.status_code == 200
     body = r.json()
     assert body["role"] == "cpo"
-    assert "token" in body
+    assert "token" not in body   # the JWT travels only in the httpOnly cookie
 
 
 def test_cpo_login_wrong_password(client):

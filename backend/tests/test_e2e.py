@@ -55,7 +55,7 @@ def e2e(tmp_storage):
 def _admin_headers(client: TestClient) -> dict:
     r = client.post("/api/auth/login", json={"username": "admin", "password": _ADMIN_PW})
     assert r.status_code == 200
-    return {"Authorization": f"Bearer {r.json()['token']}"}
+    return {"Authorization": f"Bearer {r.cookies['cpo_token']}"}
 
 
 def _create_cpo(client: TestClient, admin_h: dict) -> dict:
@@ -76,7 +76,7 @@ def _create_cpo(client: TestClient, admin_h: dict) -> dict:
 def _cpo_headers(client: TestClient) -> dict:
     r = client.post("/api/auth/login", json={"username": "john", "password": _CPO_PW})
     assert r.status_code == 200
-    return {"Authorization": f"Bearer {r.json()['token']}"}
+    return {"Authorization": f"Bearer {r.cookies['cpo_token']}"}
 
 
 def _ensure_menu(client: TestClient, cpo_h: dict) -> str:
@@ -629,7 +629,7 @@ def test_invite_join_flow_second_login_sees_same_team(e2e):
     assert join_r.status_code == 200
     join_body = join_r.json()
     assert join_body["role"] == "cpo"
-    second_headers = {"Authorization": f"Bearer {join_body['token']}"}
+    second_headers = {"Authorization": f"Bearer {join_r.cookies['cpo_token']}"}
 
     # The invite is single-use: a second redemption attempt fails
     replay_r = client.post(

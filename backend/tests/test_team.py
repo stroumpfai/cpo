@@ -319,7 +319,8 @@ def test_join_creates_new_cpo_with_working_token(client, seeded_config, seeded_m
     assert r.status_code == 200
     body = r.json()
     assert body["role"] == "cpo"
-    new_headers = {"Authorization": f"Bearer {body['token']}"}
+    assert "token" not in body
+    new_headers = {"Authorization": f"Bearer {r.cookies['cpo_token']}"}
 
     # the new login can see the team's existing data
     me = client.get("/api/cpo/me", headers=new_headers).json()

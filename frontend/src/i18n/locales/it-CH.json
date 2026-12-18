@@ -177,6 +177,7 @@
     "team_member_not_found": "Membro del team non trovato",
     "team_not_found": "Team non trovato",
     "too_many_logins": "Troppi tentativi di accesso",
+    "too_many_streams": "Troppe dashboard in tempo reale aperte per questo account.",
     "use_change_password": "Usa «Cambia password» per modificare la tua password",
     "username_exists": "Questo nome utente è già in uso"
   },

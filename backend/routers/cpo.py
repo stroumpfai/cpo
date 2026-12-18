@@ -176,7 +176,7 @@ def get_summary(session_id: UUID, user: CPO):
 def create_sse_token(session_id: UUID, user: CPO):
     """Issue a short-lived one-time token for the EventSource SSE connection."""
     session = cpo_service.get_session_or_404(user.team_id, str(session_id))
-    return {"sse_token": issue_sse_token(user.user_id), "session_id": session.id}
+    return {"sse_token": issue_sse_token(user.user_id, user.version), "session_id": session.id}
 
 
 @router.get("/sessions/{session_id}/summary/sse")
@@ -192,8 +192,13 @@ async def summary_sse(
             code="session_not_found",
             message="Session not found",
         )
+    # Refuse before opening rather than hold yet another stream that reads
+    # the database every second; the stream re-checks when it starts.
+    cpo_service.check_stream_capacity(user.user_id)
     return StreamingResponse(
-        cpo_service.session_sse_events(user.team_id, str(session_id)),
+        cpo_service.session_sse_events(
+            user.team_id, str(session_id), cpo_id=user.user_id, token_version=user.version
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

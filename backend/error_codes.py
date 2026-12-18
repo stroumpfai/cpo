@@ -25,6 +25,7 @@ CODES = frozenset({
     # Auth & passwords
     "invalid_credentials",
     "too_many_logins",
+    "too_many_streams",
     "current_password_incorrect",
     "password_too_common",
     "password_contains_username",

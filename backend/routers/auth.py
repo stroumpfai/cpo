@@ -1,17 +1,22 @@
 import os
 import time
 
-from fastapi import APIRouter, Request, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Cookie, Depends, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 import login_guard
 from config import COOKIE_SECURE, JWT_EXPIRY_DAYS
 from error_codes import AppError
 from models import LoginRequest, LoginResponse
-from security import AUTH_COOKIE_NAME, create_token
+from security import AUTH_COOKIE_NAME, create_token, revoke_token
 from storage import load_config
 from utils import hash_password, verify_password
 
 router = APIRouter(tags=["auth"])
+
+_bearer_optional = HTTPBearer(auto_error=False)
 
 _DUMMY_HASH_CACHE: str | None = None
 
@@ -94,15 +99,21 @@ def login(body: LoginRequest, request: Request, response: Response):
     if admin is not None:
         token = create_token(user_id=str(admin.id), role="admin", version=admin.token_version)
         _set_auth_cookie(response, token)
-        return LoginResponse(token=token, role="admin")
+        return LoginResponse(role="admin")
 
     token = create_token(user_id=cpo.id, role="cpo", version=cpo.token_version)
     _set_auth_cookie(response, token)
-    return LoginResponse(token=token, role="cpo")
+    return LoginResponse(role="cpo")
 
 
 @router.post("/logout")
-def logout(response: Response):
-    # Clear the auth cookie; Bearer clients discard the token themselves
+def logout(
+    response: Response,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_optional)] = None,
+    cpo_token: Annotated[str | None, Cookie(alias=AUTH_COOKIE_NAME)] = None,
+):
+    # Revoke the token on the server, then clear the cookie. Without the
+    # first step a copy of the token would keep working until it expires.
+    revoke_token(creds.credentials if creds else cpo_token)
     response.delete_cookie(AUTH_COOKIE_NAME, path="/", httponly=True, secure=COOKIE_SECURE, samesite="strict")
     return {"message": "Logged out"}

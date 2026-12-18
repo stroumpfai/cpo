@@ -177,6 +177,7 @@
     "team_member_not_found": "Teammitglied nicht gefunden",
     "team_not_found": "Team nicht gefunden",
     "too_many_logins": "Zu viele Anmeldeversuche",
+    "too_many_streams": "Für dieses Konto sind zu viele Live-Dashboards geöffnet.",
     "use_change_password": "Verwende «Passwort ändern», um dein eigenes Passwort zu ändern",
     "username_exists": "Dieser Benutzername wird bereits verwendet"
   },

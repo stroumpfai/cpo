@@ -14,6 +14,15 @@ if not _jwt_secret:
         "JWT_SECRET environment variable is not set. "
         "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
     )
+# HS256 is only as strong as its key: a short or well-known secret can be
+# guessed offline from any one token, and then every token can be forged.
+JWT_SECRET_MIN_LENGTH = 32
+if len(_jwt_secret) < JWT_SECRET_MIN_LENGTH or "change-me" in _jwt_secret.lower():
+    raise RuntimeError(
+        f"JWT_SECRET is too weak: it must be at least {JWT_SECRET_MIN_LENGTH} "
+        "characters and not the placeholder from the documentation. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
+    )
 JWT_SECRET: str = _jwt_secret
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_DAYS = 14
@@ -24,6 +33,13 @@ RATE_LIMIT_SECONDS = 5
 
 # Team invite links expire after this long if unused
 TEAM_INVITE_EXPIRY_HOURS = 24
+
+# Live dashboard streams one login may hold open at once (a few tabs or
+# devices). Each stream reads the database every second.
+SSE_MAX_STREAMS_PER_LOGIN = 5
+# How often an open stream re-checks that its login still exists and has not
+# been signed out (logout, password change, removal from the team).
+SSE_RECHECK_SECONDS = 15
 
 # Security
 BCRYPT_ROUNDS = 12
