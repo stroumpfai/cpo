@@ -36,9 +36,9 @@ If uv says no download exists for a new patch release, run `uv self update` firs
 release carries its own list of Python builds.
 
 **pysonar 1.7 → 1.11 (2026-12-17).** Dev tool only. The flags `scripts/sonar.sh` passes
-(`--sonar-host-url`, `--sonar-token`, `--sonar-project-key`) are unchanged. Since 1.9 a
+(`--sonar-project-key`; host and token now come from the environment) are unchanged. Since 1.9 a
 scan writes to `.scannerwork/` (now gitignored). Not verified against a live server — the
-local SonarQube was down at upgrade time; run `bash scripts/sonar.sh` once to confirm.
+local SonarQube was down at upgrade time; run `SONAR_TOKEN=<token> bash scripts/sonar.sh` once to confirm.
 
 **jsdom 31 + jest-dom 8 (2026-12-17).** jest-dom 8 only drops vitest < 5 support, so it
 must follow the vitest upgrade. jsdom 31 swaps its canvas backend (`@napi-rs/canvas`) and
