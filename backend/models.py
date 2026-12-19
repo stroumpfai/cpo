@@ -67,6 +67,9 @@ class TeamRecord(BaseModel):
     # Off by default: a session serves exactly one menu. On lets a CPO pick
     # several menus/delivery services for one session.
     allow_multiple_menus: bool = False
+    # Sessions that ended more than this many days ago are deleted
+    # automatically; None = keep everything.
+    retention_days: int | None = None
 
     @field_validator("member_identifier", mode="before")
     @classmethod
@@ -282,6 +285,7 @@ class CPOResponse(BaseModel):
     member_identifier: Literal["name", "email"]
     default_grace_period_minutes: int
     allow_multiple_menus: bool
+    retention_days: int | None = None  # None = old sessions are never deleted automatically
     language: Language | None = None   # this login's own UI language; None = follow the browser
 
 
@@ -619,6 +623,20 @@ class UpdateDefaultGracePeriodRequest(BaseModel):
 
 class UpdateAllowMultipleMenusRequest(BaseModel):
     allow_multiple_menus: bool
+
+
+class UpdateRetentionDaysRequest(BaseModel):
+    """Explicit null turns automatic deletion off ("keep everything")."""
+    retention_days: Annotated[int, Field(ge=1, le=3650)] | None
+
+
+class PurgeSessionsRequest(BaseModel):
+    """Delete the team's closed sessions dated before this day."""
+    before: date
+
+
+class PurgeSessionsResponse(BaseModel):
+    deleted: int
 
 
 class UpdateLanguageRequest(BaseModel):

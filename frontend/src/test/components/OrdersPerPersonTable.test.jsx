@@ -61,6 +61,12 @@ describe('OrdersPerPersonTable', () => {
       expect(screen.getByText('10.0.0.1')).toBeInTheDocument();
     });
 
+    it('renders a dash for an IP the retention job has removed', () => {
+      const row = makeRow({ client_ip: '' });
+      render(<OrdersPerPersonTable {...defaultProps} rows={[row]} />);
+      expect(screen.getByTitle('IP address removed')).toHaveTextContent('—');
+    });
+
     it('renders one row per order', () => {
       const rows = [
         makeRow({ order_id: 'o1', member_name: 'Alice', pizza_name: 'Margherita' }),

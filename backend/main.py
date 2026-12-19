@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -39,7 +40,13 @@ async def lifespan(_app: FastAPI):
             "from the proxy: rate limits become global and order IP tracking is useless. "
             "Set TRUSTED_PROXY to the proxy address to enable X-Forwarded-For parsing."
         )
-    yield
+    from services import retention_service
+
+    retention = asyncio.create_task(retention_service.run_forever())
+    try:
+        yield
+    finally:
+        retention.cancel()
 
 
 _debug = os.getenv("DEBUG", "false").lower() == "true"

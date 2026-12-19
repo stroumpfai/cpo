@@ -11,6 +11,10 @@ import { clearAuth } from '../utils/auth.js';
 // what a <select> hands back; it becomes `null` on the wire.
 const BROWSER_LANGUAGE = '';
 
+// Same trick for the retention period: '' = keep forever = `null` on the wire.
+const KEEP_FOREVER = '';
+const RETENTION_CHOICES = [30, 90, 180, 365, 730];
+
 export function CPOSettings() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -33,6 +37,9 @@ export function CPOSettings() {
 
   const [allowMultipleMenus, setAllowMultipleMenus]           = useState(false);
   const [allowMultipleMenusError, setAllowMultipleMenusError] = useState('');
+
+  const [retentionDays, setRetentionDays]           = useState(KEEP_FOREVER);
+  const [retentionDaysError, setRetentionDaysError] = useState('');
 
   const [language, setLanguage]           = useState(BROWSER_LANGUAGE);
   const [languageError, setLanguageError] = useState('');
@@ -62,6 +69,7 @@ export function CPOSettings() {
       if (!edited.current.has('memberIdentifier')) setMemberIdentifier(cpo.member_identifier ?? 'name');
       if (!edited.current.has('defaultGracePeriod')) setDefaultGracePeriod(cpo.default_grace_period_minutes ?? 2);
       if (!edited.current.has('allowMultipleMenus')) setAllowMultipleMenus(Boolean(cpo.allow_multiple_menus));
+      if (!edited.current.has('retentionDays'))    setRetentionDays(cpo.retention_days ?? KEEP_FOREVER);
       // null on the account means "follow my browser"
       if (!edited.current.has('language'))         setLanguage(cpo.language ?? BROWSER_LANGUAGE);
     }).catch(() => {});
@@ -75,6 +83,7 @@ export function CPOSettings() {
     setMemberIdentifierError('');
     setDefaultGracePeriodError('');
     setAllowMultipleMenusError('');
+    setRetentionDaysError('');
     setLanguageError('');
     setTeamSettingsSuccess('');
 
@@ -84,12 +93,13 @@ export function CPOSettings() {
     setTeamSettingsSaving(true);
     // The language is a personal setting, not a team one, but it shares the
     // single Save button — one batch, one round of field errors.
-    const [nameResult, currencyResult, identifierResult, gracePeriodResult, allowMultipleMenusResult, languageResult] = await Promise.allSettled([
+    const [nameResult, currencyResult, identifierResult, gracePeriodResult, allowMultipleMenusResult, retentionResult, languageResult] = await Promise.allSettled([
       api.patch('/cpo/team-name', { team_name: trimmedName }),
       api.patch('/cpo/currency', { currency: trimmedCurrency }),
       api.patch('/cpo/member-identifier', { member_identifier: memberIdentifier }),
       api.patch('/cpo/default-grace-period', { default_grace_period_minutes: defaultGracePeriod }),
       api.patch('/cpo/allow-multiple-menus', { allow_multiple_menus: allowMultipleMenus }),
+      api.patch('/cpo/retention-days', { retention_days: retentionDays === KEEP_FOREVER ? null : Number(retentionDays) }),
       api.patch('/cpo/language', { language: language || null }),
     ]);
     setTeamSettingsSaving(false);
@@ -99,6 +109,7 @@ export function CPOSettings() {
     if (identifierResult.status === 'rejected') setMemberIdentifierError(translateApiError(identifierResult.reason, t));
     if (gracePeriodResult.status === 'rejected') setDefaultGracePeriodError(translateApiError(gracePeriodResult.reason, t));
     if (allowMultipleMenusResult.status === 'rejected') setAllowMultipleMenusError(translateApiError(allowMultipleMenusResult.reason, t));
+    if (retentionResult.status === 'rejected') setRetentionDaysError(translateApiError(retentionResult.reason, t));
     if (languageResult.status === 'rejected') {
       setLanguageError(translateApiError(languageResult.reason, t));
     } else {
@@ -111,6 +122,7 @@ export function CPOSettings() {
         && identifierResult.status === 'fulfilled'
         && gracePeriodResult.status === 'fulfilled'
         && allowMultipleMenusResult.status === 'fulfilled'
+        && retentionResult.status === 'fulfilled'
         && languageResult.status === 'fulfilled') {
       setTeamSettingsSuccess(t('settings.saved'));
     }
@@ -298,6 +310,35 @@ export function CPOSettings() {
             </p>
             {allowMultipleMenusError && (
               <div className="alert alert-error text-xs" style={{ marginTop: 6 }}>{allowMultipleMenusError}</div>
+            )}
+          </div>
+          <div className="form-group" style={{ marginTop: 16, marginBottom: 0 }}>
+            <label className="form-label" htmlFor="retention-input">{t('settings.retention')}</label>
+            <select
+              id="retention-input"
+              className="form-input"
+              value={String(retentionDays)}
+              onChange={e => {
+                markEdited('retentionDays');
+                setRetentionDays(e.target.value);
+                setTeamSettingsSuccess('');
+                setRetentionDaysError('');
+              }}
+              style={{ maxWidth: 220 }}
+            >
+              <option value={KEEP_FOREVER}>{t('settings.retentionForever')}</option>
+              {/* A period set through the API that is not one of ours still shows */}
+              {[...new Set([...RETENTION_CHOICES, ...(retentionDays === KEEP_FOREVER ? [] : [Number(retentionDays)])])]
+                .sort((a, b) => a - b)
+                .map(days => (
+                  <option key={days} value={String(days)}>{t('settings.retentionDays', { count: days })}</option>
+                ))}
+            </select>
+            <p className="text-xs text-soft" style={{ marginTop: 6 }}>
+              {t('settings.retentionHint')}
+            </p>
+            {retentionDaysError && (
+              <div className="alert alert-error text-xs" style={{ marginTop: 6 }}>{retentionDaysError}</div>
             )}
           </div>
         </div>

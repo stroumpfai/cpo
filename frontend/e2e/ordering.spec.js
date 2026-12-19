@@ -789,3 +789,75 @@ test.describe('Scenario 18 — Regenerate the order link', () => {
     await expect(page.locator('body')).toContainText('Margherita');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Scenario 19 — Data retention: the team's period, and deleting by hand
+// ---------------------------------------------------------------------------
+
+test.describe('Scenario 19 — Data retention', () => {
+  test.beforeEach(() => resetTestData());
+
+  test('the retention period is a team setting that survives a reload', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    await setupFullStack(adminToken);
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/settings`);
+    const period = page.locator('#retention-input');
+    await expect(period).toHaveValue('');
+
+    await period.selectOption('90');
+    await page.click('button:has-text("Save")');
+    await expect(page.locator('body')).toContainText('Saved.');
+
+    await page.reload();
+    await expect(page.locator('#retention-input')).toHaveValue('90');
+  });
+
+  test('a closed session can be deleted from the statistics page, an open one cannot', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    const { cpoToken, session } = await setupFullStack(adminToken);
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/stats`);
+    await expect(page.locator('table.data-table tbody tr')).toHaveCount(1);
+    // Still open: no delete button on its row.
+    await expect(page.getByRole('button', { name: 'Delete session' })).toHaveCount(0);
+
+    const closed = await fetch(`${BASE_URL}/api/cpo/sessions/${session.id}/close`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cpoToken}` },
+    });
+    expect(closed.status).toBe(200);
+
+    await page.reload();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Delete session' }).click();
+    await expect(page.locator('body')).toContainText('No sessions yet.');
+
+    const gone = await fetch(`${BASE_URL}/api/cpo/sessions/${session.id}/summary`, {
+      headers: { Authorization: `Bearer ${cpoToken}` },
+    });
+    expect(gone.status).toBe(404);
+  });
+
+  test('"Delete old sessions" removes closed sessions before the chosen day', async ({ page }) => {
+    const adminToken = await apiLogin(BASE_URL, TEST_ADMIN.username, TEST_ADMIN.password);
+    const { cpoToken, session } = await setupFullStack(adminToken);
+    await fetch(`${BASE_URL}/api/cpo/sessions/${session.id}/close`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cpoToken}` },
+    });
+
+    await loginAs(page, BASE_URL, TEST_CPO.username, TEST_CPO.password);
+    await page.goto(`${BASE_URL}/dashboard/stats`);
+    await expect(page.locator('table.data-table tbody tr')).toHaveCount(1);
+
+    page.once('dialog', dialog => dialog.accept());
+    await page.fill('#purge-before', '2999-01-01');
+    await page.locator('form:has(#purge-before) button[type="submit"]').click();
+
+    await expect(page.locator('body')).toContainText('1 session deleted.');
+    await expect(page.locator('body')).toContainText('No sessions yet.');
+  });
+});

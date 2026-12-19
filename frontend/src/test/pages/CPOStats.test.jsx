@@ -139,4 +139,114 @@ describe('CPOStats', () => {
       expect(await screen.findByText(/Counting since/)).toBeInTheDocument();
     });
   });
+
+  describe('deleting sessions', () => {
+    const twoSessions = {
+      ...populatedStats,
+      recent_sessions: [
+        { ...populatedStats.recent_sessions[0], session_id: 'open', status: 'active' },
+        populatedStats.recent_sessions[0],
+      ],
+    };
+
+    it('offers delete on closed sessions only', async () => {
+      api.get.mockResolvedValue(twoSessions);
+      renderStats();
+
+      await screen.findByText('Default');
+      expect(screen.getAllByRole('button', { name: 'Delete session' })).toHaveLength(1);
+    });
+
+    it('does nothing when the confirm is cancelled', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(populatedStats);
+      vi.spyOn(globalThis, 'confirm').mockReturnValue(false);
+      renderStats();
+
+      await user.click(await screen.findByRole('button', { name: 'Delete session' }));
+
+      expect(api.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes the session and reloads the figures', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValueOnce(populatedStats).mockResolvedValueOnce(emptyStats);
+      api.delete.mockResolvedValue(null);
+      const confirm = vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      renderStats();
+
+      await user.click(await screen.findByRole('button', { name: 'Delete session' }));
+
+      await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/cpo/sessions/s1'));
+      expect(confirm.mock.calls[0][0]).toMatch(/its orders\? This cannot be undone/);
+      expect(await screen.findByText('No sessions yet.')).toBeInTheDocument();
+    });
+
+    it('shows the error and keeps the page when the delete fails', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(populatedStats);
+      api.delete.mockRejectedValue(
+        Object.assign(new Error('Only a closed session can be deleted'), { code: 'session_not_closed' }),
+      );
+      vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      renderStats();
+
+      await user.click(await screen.findByRole('button', { name: 'Delete session' }));
+
+      expect(await screen.findByText('Only a closed session can be deleted')).toBeInTheDocument();
+      expect(screen.getByText('Default')).toBeInTheDocument();
+    });
+  });
+
+  describe('deleting old sessions', () => {
+    it('keeps the button disabled until a day is picked', async () => {
+      api.get.mockResolvedValue(populatedStats);
+      renderStats();
+
+      await screen.findByText('Delete old sessions');
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    });
+
+    it('does nothing when the confirm is cancelled', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(populatedStats);
+      vi.spyOn(globalThis, 'confirm').mockReturnValue(false);
+      renderStats();
+
+      await user.type(await screen.findByLabelText('Sessions before'), '2026-07-01');
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it('sends the day, reports the count and reloads the figures', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValueOnce(populatedStats).mockResolvedValueOnce(emptyStats);
+      api.post.mockResolvedValue({ deleted: 3 });
+      vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      renderStats();
+
+      await user.type(await screen.findByLabelText('Sessions before'), '2026-07-01');
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith('/cpo/sessions/purge', { before: '2026-07-01' });
+      });
+      expect(await screen.findByText('3 sessions deleted.')).toBeInTheDocument();
+      expect(await screen.findByText('No sessions yet.')).toBeInTheDocument();
+    });
+
+    it('uses the singular for one session', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(populatedStats);
+      api.post.mockResolvedValue({ deleted: 1 });
+      vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      renderStats();
+
+      await user.type(await screen.findByLabelText('Sessions before'), '2026-07-01');
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+      expect(await screen.findByText('1 session deleted.')).toBeInTheDocument();
+    });
+  });
 });

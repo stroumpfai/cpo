@@ -105,7 +105,10 @@ export function OrdersPerPersonTable({
                 <td className="td-mono">{fmtTime(row.created_at, i18n.language)}</td>
                 {/* overflowWrap: emails run ~3x longer than first names */}
                 <td style={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{row.member_name}</td>
-                <td className="td-mono">{row.client_ip}</td>
+                {/* '' = forgotten by the retention job once the session is old */}
+                <td className="td-mono">
+                  {row.client_ip || <span className="text-soft" title={t('dashboard.ipRemoved')}>—</span>}
+                </td>
                 <td>
                   {row.pizza_name}
                   {row.comment && (

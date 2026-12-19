@@ -337,4 +337,70 @@ describe('CPOSettings', () => {
       expect(screen.getByTestId('order-link')).toHaveTextContent('/orders/abcdefghij123456');
     });
   });
+
+  describe('retention period', () => {
+    it('defaults to keeping sessions forever', async () => {
+      api.get.mockResolvedValue(mockCpo);
+      renderSettings();
+
+      expect(await screen.findByLabelText('Keep past sessions')).toHaveValue('');
+      expect(screen.getByRole('option', { name: 'Forever' }).selected).toBe(true);
+    });
+
+    it('loads the period from /cpo/me', async () => {
+      api.get.mockResolvedValue({ ...mockCpo, retention_days: 365 });
+      renderSettings();
+
+      await waitFor(() => expect(screen.getByLabelText('Keep past sessions')).toHaveValue('365'));
+    });
+
+    it('shows a period that is not one of the offered choices', async () => {
+      api.get.mockResolvedValue({ ...mockCpo, retention_days: 45 });
+      renderSettings();
+
+      await waitFor(() => expect(screen.getByLabelText('Keep past sessions')).toHaveValue('45'));
+      expect(screen.getByRole('option', { name: '45 days' })).toBeInTheDocument();
+    });
+
+    it('saves the chosen period as a number', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(mockCpo);
+      renderSettings();
+
+      await user.selectOptions(await screen.findByLabelText('Keep past sessions'), '90');
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      await waitFor(() => {
+        expect(api.patch).toHaveBeenCalledWith('/cpo/retention-days', { retention_days: 90 });
+      });
+    });
+
+    it('saves "Forever" as null', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue({ ...mockCpo, retention_days: 90 });
+      renderSettings();
+
+      await waitFor(() => expect(screen.getByLabelText('Keep past sessions')).toHaveValue('90'));
+      await user.selectOptions(screen.getByLabelText('Keep past sessions'), '');
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      await waitFor(() => {
+        expect(api.patch).toHaveBeenCalledWith('/cpo/retention-days', { retention_days: null });
+      });
+    });
+
+    it('shows the error under the field and no "Saved." when it fails', async () => {
+      const user = userEvent.setup();
+      api.get.mockResolvedValue(mockCpo);
+      api.patch.mockImplementation(path =>
+        path === '/cpo/retention-days' ? Promise.reject(new Error('Nope')) : Promise.resolve({}));
+      renderSettings();
+
+      await screen.findByLabelText('Keep past sessions');
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      expect(await screen.findByText('Nope')).toBeInTheDocument();
+      expect(screen.queryByText('Saved.')).not.toBeInTheDocument();
+    });
+  });
 });

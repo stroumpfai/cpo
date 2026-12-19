@@ -41,6 +41,14 @@ SSE_MAX_STREAMS_PER_LOGIN = 5
 # been signed out (logout, password change, removal from the team).
 SSE_RECHECK_SECONDS = 15
 
+# Data retention. The client IP of an order only serves to spot spam while
+# its session runs, so it is blanked this many days after the session ended
+# (0 = keep it). How long the sessions themselves are kept is each team's own
+# setting (teams.retention_days), not a deployment-wide one.
+IP_RETENTION_DAYS = int(os.getenv("IP_RETENTION_DAYS", "7"))
+# How often the retention job runs (it also runs once at startup).
+RETENTION_INTERVAL_SECONDS = 3600
+
 # Security
 BCRYPT_ROUNDS = 12
 MIN_LINK_LENGTH = 16

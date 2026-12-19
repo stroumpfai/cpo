@@ -233,6 +233,7 @@ All configuration is via environment variables (`.env` file or passed directly t
 | `COOKIE_SECURE` | no | `true` | `Secure` flag on the auth cookie. Leave on in production (TLS at the proxy); set `false` only for plain-HTTP local runs |
 | `LOGIN_MAX_ATTEMPTS` | no | `5` | Login attempts allowed per client IP per minute (HTTP 429 beyond) |
 | `LOGIN_MAX_FAILURES` | no | `10` | Failed password checks allowed per account per 15 minutes, whatever IP they come from. Beyond it the account refuses every password check (login, change password, teammate reset/removal) until the window passes or its password is reset |
+| `IP_RETENTION_DAYS` | no | `7` | Days after a session ended at which the client IP of its orders is removed (the order itself stays). `0` keeps IPs for as long as the session exists. How long sessions are kept is each team's own setting, not an environment variable |
 | `DATABASE_PATH` | no | `/app/data/cpo.db` | Path to the SQLite database file |
 | `CONFIG_PATH` | no | `/app/config/config.json` | Legacy credentials file — only read once, for the JSON→SQLite import |
 | `DATA_DIR` | no | `/app/data` | Data directory (holds the database; legacy JSON session files are imported from here) |
@@ -431,6 +432,9 @@ Full spec in [`spec/specification.md`](spec/specification.md).
 | `PATCH` | `/api/cpo/orders/{id}/received` | cpo | Mark an order received |
 | `GET/POST` | `/api/cpo/stats[/reset]` | cpo | Team statistics and counter reset |
 | `PATCH` | `/api/cpo/team-name`, `/currency`, `/member-identifier` | cpo | Team settings |
+| `PATCH` | `/api/cpo/retention-days` | cpo | How long closed sessions are kept (days, or `null` = forever); applied by an hourly job |
+| `DELETE` | `/api/cpo/sessions/{id}` | cpo | Delete one closed session and its orders |
+| `POST` | `/api/cpo/sessions/purge` | cpo | Delete all closed sessions dated before a day |
 | `PATCH` | `/api/cpo/language` | cpo | Set own UI language (`null` = follow the browser) |
 | `GET/POST` | `/api/join/{token}` | none | Inspect and redeem a team invite link |
 | `GET` | `/api/orders/{link}` | none | Session status + menu |

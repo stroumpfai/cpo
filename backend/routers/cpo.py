@@ -16,6 +16,8 @@ from models import (
     MenuPortable,
     MenuResponse,
     PizzaResponse,
+    PurgeSessionsRequest,
+    PurgeSessionsResponse,
     RemoveTeamMemberRequest,
     ResetTeammatePasswordRequest,
     SessionResponse,
@@ -29,11 +31,12 @@ from models import (
     UpdateLanguageRequest,
     UpdateMemberIdentifierRequest,
     UpdateMenuRequest,
+    UpdateRetentionDaysRequest,
     UpdateTeamNameRequest,
     UpdatePizzaRequest,
 )
 from security import CurrentUser, issue_sse_token, require_cpo, require_cpo_sse
-from services import cpo_service, stats_service, summary_service, team_service
+from services import cpo_service, retention_service, stats_service, summary_service, team_service
 from storage import load_session
 
 router = APIRouter(tags=["cpo"])
@@ -88,6 +91,12 @@ def update_default_grace_period(body: UpdateDefaultGracePeriodRequest, user: CPO
 @router.patch("/allow-multiple-menus", response_model=CPOResponse)
 def update_allow_multiple_menus(body: UpdateAllowMultipleMenusRequest, user: CPO):
     cpo_service.update_allow_multiple_menus(user.team_id, body.allow_multiple_menus)
+    return cpo_service.get_profile(user.user_id)
+
+
+@router.patch("/retention-days", response_model=CPOResponse)
+def update_retention_days(body: UpdateRetentionDaysRequest, user: CPO):
+    cpo_service.update_retention_days(user.team_id, body.retention_days)
     return cpo_service.get_profile(user.user_id)
 
 
@@ -164,6 +173,18 @@ def list_sessions(user: CPO):
 @router.post("/sessions/{session_id}/close", response_model=SessionResponse)
 def close_session(session_id: UUID, user: CPO):
     return cpo_service.close_session(user.team_id, str(session_id))
+
+
+@router.post("/sessions/purge", response_model=PurgeSessionsResponse)
+def purge_sessions(body: PurgeSessionsRequest, user: CPO):
+    """Delete the team's closed sessions dated before a day, orders included."""
+    return PurgeSessionsResponse(deleted=retention_service.purge_before(user.team_id, body.before))
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+def delete_session(session_id: UUID, user: CPO):
+    """Delete one closed session and its orders."""
+    retention_service.delete_session(user.team_id, str(session_id))
 
 
 @router.get("/sessions/{session_id}/summary", response_model=SummaryResponse)

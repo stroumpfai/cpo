@@ -57,7 +57,7 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 - **Session**: Time-bound ordering window (start, end, optional 2-min grace period); references the menu(s) it serves via `session_menus` (a join table, live — no snapshot). A session serves exactly one menu unless the team's `allow_multiple_menus` setting is on, in which case it can serve several at once (one delivery service each)
 - **Order**: Single pizza for one member; multiple pizzas = multiple order rows. Snapshots `pizza_name`/`pizza_price` and, since multi-menu sessions, `menu_id`/`menu_name` — the menu the pizza was picked from, so per-menu history survives that menu being renamed or deleted later
 - **Member identity**: `orders.member_name` holds either a display name or an email address, depending on the owning team's `member_identifier` setting. Values are stripped in both modes; emails are validated (RFC 5322, no DNS lookup) and lower-cased before storage
-- **Team**: The unit that owns everything — `team_name`, the public `unique_link`, `currency`, `member_identifier`, `stats_reset_at`, `allow_multiple_menus`, plus all menus/sessions/orders. One or more CPO logins belong to it
+- **Team**: The unit that owns everything — `team_name`, the public `unique_link`, `currency`, `member_identifier`, `stats_reset_at`, `allow_multiple_menus`, `retention_days`, plus all menus/sessions/orders. One or more CPO logins belong to it
 - **CPO login**: Credentials only (`username`, `email`, `password_hash`, `token_version`) plus a `team_id` and a personal `language` (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`). All logins on a team are equal peers
 - **Admin account**: `username`, `password_hash`, `token_version`, plus the same personal `language` (`null` = follow the browser)
 - **Team invite**: Single-use, 24h-expiry token (`config.TEAM_INVITE_EXPIRY_HOURS`) letting a new CPO self-register onto an existing team via the public `/join/{token}` page
@@ -69,7 +69,7 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 ### Security
 - **Rate limiting**: Max 1 order submission per IP per 5 seconds (HTTP 429 if exceeded)
 - **Login limits**: 5 attempts per IP per minute, plus 10 *failed* password checks per account per 15 minutes regardless of IP (`backend/login_guard.py`). The account limit covers every password check — login, both change-password endpoints, and the own-password confirmation on teammate reset/removal — and answers 429 `too_many_logins` even for the right password and for unknown usernames. A password reset by an admin or teammate lifts it
-- **IP tracking**: CPO sees client IP in order summary (identifies coordinated spam)
+- **IP tracking**: CPO sees client IP in order summary (identifies coordinated spam); the IP is blanked `IP_RETENTION_DAYS` (7) after the session ended
 - **Session link**: Random alphanumeric 16+ chars, unique per team (prevents guessing); any CPO of the team can replace it from Settings if it leaks
 - **Password hashing**: bcrypt, minimum 10 rounds
 - **Input validation**: Sanitize all user inputs; validate pizza prices ≥ 0.01, name/pizza name required
@@ -124,7 +124,7 @@ npm run build    # Production bundle
 
 ### Configuration
 - **config.json** format: See `spec/specification.md` §11.3 (legacy bootstrap; storage is SQLite now)
-- **Environment**: `JWT_SECRET` is required and must be at least 32 characters — the app refuses to start without it, with a shorter one, or with the `change-me…` documentation placeholder. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
+- **Environment**: `JWT_SECRET` is required and must be at least 32 characters — the app refuses to start without it, with a shorter one, or with the `change-me…` documentation placeholder. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `IP_RETENTION_DAYS` (default 7, 0 = keep), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
 
 ## Directory Structure (Expected)
 
@@ -167,9 +167,9 @@ cpo/
 | `/dashboard` | CPODashboard | CPO JWT | Order summary with live SSE updates; two tabs (per-person + pizzeria consolidated). Every column header sorts (per-person defaults to newest first, pizzeria to plate A→Z); each tab keeps its own sort and print reproduces both |
 | `/dashboard/new-session` | NewSession | CPO JWT | Create session: date, start time, end time, grace period (2 min default), menu dropdown (default menu preselected; blocked with no menus) |
 | `/dashboard/menus` | Menus | CPO JWT | Manage menus: create/rename/delete/set-default; per-menu item editor (add/edit/delete items, website URL, export/import). `/dashboard/pizzas` redirects here |
-| `/dashboard/stats` | CPOStats | CPO JWT | Team statistics: last 5 sessions (any status) with item counts, per-menu top 3 plates/people, general totals (sessions, distinct members/plates, per-menu use count), "Reset counters" action |
+| `/dashboard/stats` | CPOStats | CPO JWT | Team statistics: last 5 sessions (any status) with item counts, per-menu top 3 plates/people, general totals (sessions, distinct members/plates, per-menu use count), "Reset counters" action; a delete button on each closed session and a "Delete old sessions" card (all closed sessions before a chosen day) |
 | `/dashboard/team` | TeamMembers | CPO JWT | Self-service peer management: list teammates (own row marked "you"), reset a teammate's password, remove a teammate or leave (blocked when only one remains) — both ask for the acting CPO's own password inline, generate/copy/revoke invite links |
-| `/dashboard/settings` | CPOSettings | CPO JWT | Team settings (name, currency, member identifier) and a personal "Your preferences" card holding the UI language; an "Order link" card showing the public link with a "Generate a new link" action (confirm dialog, takes effect at once); separate "Change password" form (that one signs you out, the settings above do not) |
+| `/dashboard/settings` | CPOSettings | CPO JWT | Team settings (name, currency, member identifier, how long past sessions are kept) and a personal "Your preferences" card holding the UI language; an "Order link" card showing the public link with a "Generate a new link" action (confirm dialog, takes effect at once); separate "Change password" form (that one signs you out, the settings above do not) |
 | `/orders/:link` | TeamOrderPage | none | Team member: enter name **or email** (per the team's `member_identifier`), pick pizza, add to cart, submit; the value is remembered in localStorage per team link, with a "not you? clear" link; shows session status; language switcher in the header |
 | `/join/:token` | JoinPage | none | Invite redemption: shows the inviting team's name, then username/email/password signup; on success the new CPO is auto-logged-in and lands on `/dashboard`. 404 view for an unknown, expired or already-used token |
 
@@ -193,16 +193,19 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 - `PATCH /api/admin/language` — set own UI language (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`; `null` clears it back to browser detection, 422 on any other value); returns the refreshed profile
 
 **CPO endpoints** (authenticated)
-- `GET /api/cpo/me` — Current CPO login joined with its team (`team_id`, `team_name`, `unique_link`, `currency`, `member_identifier`, `allow_multiple_menus`, `language`)
+- `GET /api/cpo/me` — Current CPO login joined with its team (`team_id`, `team_name`, `unique_link`, `currency`, `member_identifier`, `allow_multiple_menus`, `retention_days`, `language`)
 - `GET /api/cpo/team-members` — teammates (own row flagged `is_self`); `DELETE /api/cpo/team-members/{id}` — remove one (409 on the team's last member; JSON body `{current_password}`); `POST /api/cpo/team-members/{id}/reset-password` — peer reset (`{current_password, new_password}`). `current_password` is the caller's own; wrong → 401 `current_password_incorrect`
 - `GET/POST /api/cpo/team-invites`, `DELETE /api/cpo/team-invites/{id}` — create/list/revoke invite links (list shows pending only: unused and unexpired)
 - `PATCH /api/cpo/team-name`, `PATCH /api/cpo/currency` — team settings
 - `POST /api/cpo/unique-link/regenerate` — replace the team's public order link with a fresh random one (returns the refreshed `CPOResponse`). The old link 404s immediately, including for a session that is open; nothing else about the team changes
 - `PATCH /api/cpo/member-identifier` — what the public form asks members for (`"name" | "email"`; 422 on any other value)
 - `PATCH /api/cpo/allow-multiple-menus` — whether a session can serve more than one menu at once (bool); default off, preserves the single-menu flow for every team that never touches it
+- `PATCH /api/cpo/retention-days` — how long the team's closed sessions are kept (`1`–`3650` days, or `null` = forever, the default; 422 otherwise). Only stores the period; the hourly retention job does the deleting
 - `PATCH /api/cpo/language` — this login's own UI language (`"en" | "de-CH" | "fr-CH" | "it-CH" | null`; `null` = follow the browser, 422 on any other value); updates by `user_id`, not `team_id`, and returns the refreshed `CPOResponse`
 - `POST /api/cpo/change-password` — change own password
 - `POST /api/cpo/sessions` — Create session (optional `menu_ids`; omitted → default menu; empty list → 422 `menu_ids_required`; more than one id → 422 `multiple_menus_not_allowed` unless the team's `allow_multiple_menus` is on; 422 `no_menus` when the team has no menus at all)
+- `DELETE /api/cpo/sessions/{session_id}` — delete one closed session and its orders (409 `session_not_closed` while it is upcoming or open)
+- `POST /api/cpo/sessions/purge` — body `{before: "YYYY-MM-DD"}`; deletes the team's closed sessions dated before that day and returns `{deleted}`. Upcoming and open sessions are skipped whatever the date
 - `GET /api/cpo/sessions/{session_id}/summary` — Fetch summary (both views)
 - `GET /api/cpo/sessions/{session_id}/summary/sse` — Stream updates via SSE (429 `too_many_streams` beyond 5 open streams per login; the stream ends when the login is signed out or removed)
 - `GET/POST /api/cpo/menus`, `PATCH/DELETE /api/cpo/menus/{id}` — menu CRUD (DELETE → 409 if an active/upcoming session uses it; deleting the default promotes the oldest remaining)
@@ -243,6 +246,8 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 17. **Sensitive peer actions re-ask for the password; a wrong one is a 401 that does not sign you out**: resetting or removing a teammate (or leaving) requires the acting CPO's own `current_password`, checked by `cpo_service.require_own_password` — the peer model (#11) stays, but a signed-in browser alone can no longer take over a team. The failure is 401 `current_password_incorrect`, same as change-password; `frontend/src/api.js` treats every other 401 as an expired session (clear auth, go to `/login`) and lets this one through to the form that asked. Admin-side resets are not re-confirmed
 
 18. **Logout revokes, and one `token_version` per account means it revokes everywhere**: logout bumps `token_version` (only while the account is still at the version inside the presented token, so a stale token cannot sign out its successors). There is no per-device session table, so signing out on one device signs that login out on all of them — accepted for the simplicity. Open dashboard streams notice within `SSE_RECHECK_SECONDS` (15 s) and end; each login may hold `SSE_MAX_STREAMS_PER_LOGIN` (5) streams, and the one-time SSE token carries the `token_version` of the session that requested it
+
+19. **Retention: IPs go after a week, sessions only when the team says so**: `services/retention_service.py` runs at startup and every hour. It blanks `orders.client_ip` (to `''`, the column is NOT NULL) `IP_RETENTION_DAYS` after a session ended — a deployment-wide rule, because the IP only serves to spot spam while the session runs. Deleting whole sessions is the team's choice: `teams.retention_days` (NULL = keep forever, the default, so an update never deletes data unannounced), set in Settings; saving it only stores the period and the next run applies it. The same module backs the manual actions on the Stats page (delete one session, delete all before a day). Only closed sessions are ever touched, and "ended" is the scheduled end plus grace even for a session force-closed early — erring on the side of keeping. Deleted sessions vanish from statistics; nothing is anonymised and kept
 
 ## Common Development Commands
 

@@ -99,6 +99,7 @@ def get_profile(cpo_id: str) -> CPOResponse:
         member_identifier=team.member_identifier,
         default_grace_period_minutes=team.default_grace_period_minutes,
         allow_multiple_menus=team.allow_multiple_menus,
+        retention_days=team.retention_days,
         language=cpo.language,
     )
 
@@ -137,6 +138,12 @@ def update_default_grace_period(team_id: str, minutes: int) -> TeamRecord:
 
 def update_allow_multiple_menus(team_id: str, allow_multiple_menus: bool) -> TeamRecord:
     return _update_team_setting(team_id, allow_multiple_menus=allow_multiple_menus)
+
+
+def update_retention_days(team_id: str, retention_days: int | None) -> TeamRecord:
+    # Only stores the period. The deleting is retention_service's job, on its
+    # next run, so a mistaken choice can still be corrected before it bites.
+    return _update_team_setting(team_id, retention_days=retention_days)
 
 
 def regenerate_link(team_id: str) -> TeamRecord:

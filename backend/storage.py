@@ -658,6 +658,79 @@ def list_session_stats() -> list[SessionUsageRow]:
 
 
 # ---------------------------------------------------------------------------
+# Data retention (services/retention_service decides *which* sessions; these
+# only select candidates and apply the result)
+# ---------------------------------------------------------------------------
+
+def list_session_schedules(
+    team_id: Optional[str] = None,
+    dated_before: Optional[str] = None,
+    only_with_ip: bool = False,
+) -> list[StatsSessionUsageRow]:
+    """Schedule columns of sessions, without their orders.
+
+    `dated_before` is an ISO date compared against session_date (exclusive);
+    `only_with_ip` keeps the sessions that still hold an order with a client
+    IP. item_count is not computed (always 0).
+    """
+    query = select(S.sessions)
+    if team_id is not None:
+        query = query.where(S.sessions.c.team_id == team_id)
+    if dated_before is not None:
+        query = query.where(S.sessions.c.session_date < dated_before)
+    if only_with_ip:
+        query = query.where(
+            S.sessions.c.id.in_(
+                select(S.orders.c.session_id).where(S.orders.c.client_ip != "")
+            )
+        )
+    with get_engine().begin() as conn:
+        rows = conn.execute(query).all()
+    return [
+        StatsSessionUsageRow.model_validate({**dict(r._mapping), "item_count": 0})
+        for r in rows
+    ]
+
+
+def list_team_retention() -> list[tuple[str, int]]:
+    """(team_id, retention_days) of every team that has a retention period."""
+    with get_engine().begin() as conn:
+        rows = conn.execute(
+            select(S.teams.c.id, S.teams.c.retention_days)
+            .where(S.teams.c.retention_days.is_not(None))
+        ).all()
+    return [(r.id, r.retention_days) for r in rows]
+
+
+def delete_sessions(team_id: str, session_ids: list[str]) -> int:
+    """Delete these sessions of one team; their orders and session_menus rows
+    go with them (ON DELETE CASCADE). Returns how many were deleted."""
+    if not session_ids:
+        return 0
+    with get_engine().begin() as conn:
+        result = conn.execute(
+            delete(S.sessions).where(
+                S.sessions.c.team_id == team_id, S.sessions.c.id.in_(session_ids)
+            )
+        )
+    return result.rowcount
+
+
+def blank_order_ips(session_ids: list[str]) -> int:
+    """Forget the client IP of every order in these sessions. The column is
+    NOT NULL, so "forgotten" is the empty string. Returns the orders changed."""
+    if not session_ids:
+        return 0
+    with get_engine().begin() as conn:
+        result = conn.execute(
+            update(S.orders)
+            .where(S.orders.c.session_id.in_(session_ids), S.orders.c.client_ip != "")
+            .values(client_ip="")
+        )
+    return result.rowcount
+
+
+# ---------------------------------------------------------------------------
 # CPO statistics page
 #
 # All three functions accept an optional `since` cutoff (a CPO's

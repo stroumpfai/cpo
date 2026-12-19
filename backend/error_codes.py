@@ -49,6 +49,7 @@ CODES = frozenset({
     "session_not_found",
     "session_closed",
     "session_already_closed",
+    "session_not_closed",
     "session_already_open",
     "session_end_passed",
     "end_before_start",

@@ -61,6 +61,9 @@ teams = Table(
     # this). On lets a CPO pick several menus/delivery services for one
     # session — see session_menus below.
     Column("allow_multiple_menus", Integer, nullable=False, server_default="0"),
+    # Sessions that ended more than this many days ago are deleted, with
+    # their orders, by services/retention_service. NULL = keep everything.
+    Column("retention_days", Integer, nullable=True),
     Column("created_at", Text, nullable=False),
 )
 
