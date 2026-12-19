@@ -162,7 +162,9 @@ test.describe('Scenario 2 — Full ordering flow', () => {
     // Total should be 12.50 + 14.00 = 26.50
     await expect(page.locator('text=CHF 26.50')).toBeVisible();
 
-    // Submit
+    // Submit. The per-IP rate limit is not reset with the database, and an
+    // earlier spec's submission can be less than 5 s old.
+    await page.waitForTimeout(5100);
     await page.click('button:has-text("submit order")');
 
     // Confirmation screen
