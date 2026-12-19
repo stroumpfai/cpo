@@ -61,9 +61,8 @@ def test_change_password_success(client, seeded_config, cpo_headers):
 
 
 def test_change_password_over_72_bytes(client, seeded_config, cpo_headers):
-    """A new password longer than bcrypt's 72-byte limit is accepted and
-    remains verifiable at login (regression: bcrypt 5 raises instead of
-    silently truncating on hash/verify)."""
+    """A new password longer than bcrypt's 72-byte limit is refused: bcrypt
+    would ignore its tail. The current password stays in force."""
     from tests.conftest import CPO_PASSWORD
     long_password = "Xk7Qm2Vt9Zr4Wb" * 6
     assert len(long_password.encode()) > 72
@@ -75,10 +74,11 @@ def test_change_password_over_72_bytes(client, seeded_config, cpo_headers):
         },
         headers=cpo_headers,
     )
-    assert r.status_code == 204
+    assert r.status_code == 422
+    assert r.json()["code"] == "password_too_long"
     login = client.post(
         "/api/auth/login",
-        json={"username": "john", "password": long_password},
+        json={"username": "john", "password": CPO_PASSWORD},
     )
     assert login.status_code == 200
 

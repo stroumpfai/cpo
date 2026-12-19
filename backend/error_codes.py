@@ -28,6 +28,9 @@ CODES = frozenset({
     "too_many_streams",
     "current_password_incorrect",
     "password_too_common",
+    "password_too_long",
+    "not_initialized",
+    "session_full",
     "password_contains_username",
     "password_contains_app_name",
     # Accounts (admin panel & team management)

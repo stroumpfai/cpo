@@ -33,7 +33,7 @@ Three roles:
   - Tables in `backend/schema.py`: `admins`, `teams`, `cpos`, `team_invites`, `menus`, `pizzas`, `sessions`, `session_menus`, `orders`; schema versioned via Alembic (`backend/migrations/`), upgraded at startup
   - **`teams` owns the data, `cpos` is just a login**: `menus.team_id` and `sessions.team_id` reference `teams.id`; each `cpos` row carries a `team_id` FK, so several logins share one team's menus/sessions/orders
   - `cpos.language` and `admins.language` (both nullable text, migration `0007_language`) hold the account's UI language; `NULL` = follow the browser
-  - Legacy JSON installs (`config.json` + `/app/data/{cpo_id}/*.json`) are imported once at startup by `backend/json_migration.py`, then archived
+  - Legacy JSON installs (`config.json` + `/app/data/{cpo_id}/*.json`) are imported once at startup by `backend/json_migration.py`, then archived — `config.json.migrated` with its password hashes blanked. The importer refuses a config that still holds the placeholders (or the old public hashes) of `config/config.example.json`
 - **Real-time**: SSE endpoint streams summary updates to connected CPO dashboards
 
 ### Frontend (React)
@@ -71,7 +71,9 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 - **Login limits**: 5 attempts per IP per minute, plus 10 *failed* password checks per account per 15 minutes regardless of IP (`backend/login_guard.py`). The account limit covers every password check — login, both change-password endpoints, and the own-password confirmation on teammate reset/removal — and answers 429 `too_many_logins` even for the right password and for unknown usernames. A password reset by an admin or teammate lifts it
 - **IP tracking**: CPO sees client IP in order summary (identifies coordinated spam); the IP is blanked `IP_RETENTION_DAYS` (7) after the session ended
 - **Session link**: Random alphanumeric 16+ chars, unique per team (prevents guessing); any CPO of the team can replace it from Settings if it leaks
-- **Password hashing**: bcrypt, minimum 10 rounds
+- **Password hashing**: bcrypt, minimum 10 rounds. New passwords are capped at 72 bytes (422 `password_too_long`) because bcrypt ignores the rest; older, longer ones still verify
+- **Order cap**: a session accepts at most `MAX_ORDERS_PER_SESSION` (1000) orders, then 409 `session_full`
+- **Transport**: `Strict-Transport-Security: max-age=31536000` on every response while `COOKIE_SECURE` is on
 - **Input validation**: Sanitize all user inputs; validate pizza prices ≥ 0.01, name/pizza name required
 
 ### Session Lifecycle
@@ -124,7 +126,7 @@ npm run build    # Production bundle
 
 ### Configuration
 - **config.json** format: See `spec/specification.md` §11.3 (legacy bootstrap; storage is SQLite now)
-- **Environment**: `JWT_SECRET` is required and must be at least 32 characters — the app refuses to start without it, with a shorter one, or with the `change-me…` documentation placeholder. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `IP_RETENTION_DAYS` (default 7, 0 = keep), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
+- **Environment**: `JWT_SECRET` is required and must be at least 32 characters — the app refuses to start without it, with a shorter one, or with the `change-me…` documentation placeholder. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `IP_RETENTION_DAYS` (default 7, 0 = keep), `MAX_ORDERS_PER_SESSION` (default 1000), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
 
 ## Directory Structure (Expected)
 
@@ -178,7 +180,7 @@ cpo/
 See `spec/specification.md` §9 for full spec. Essential endpoints:
 
 **Auth**
-- `POST /api/auth/login` — Shared admin/CPO login → sets the JWT as the httpOnly `cpo_token` cookie; the body is `{role, expires_in}` only (no token — non-browser clients read the `Set-Cookie` header)
+- `POST /api/auth/login` — (503 `not_initialized` while the database has no admin account) Shared admin/CPO login → sets the JWT as the httpOnly `cpo_token` cookie; the body is `{role, expires_in}` only (no token — non-browser clients read the `Set-Cookie` header)
 - `POST /api/auth/logout` — bumps the account's `token_version` (so the token is dead on the server, on every device of that login) and clears the cookie; always 200
 
 **Admin endpoints** (authenticated)

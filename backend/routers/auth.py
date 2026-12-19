@@ -78,7 +78,16 @@ def login(body: LoginRequest, request: Request, response: Response):
     _check_login_rate_limit(request.client.host if request.client else "unknown")
     # Per account, whatever address the attempts come from — see login_guard.
     login_guard.check(body.username)
-    cfg = load_config()
+    try:
+        cfg = load_config()
+    except FileNotFoundError:
+        # A database with no admin account: nobody can sign in until one is
+        # created with scripts/create_admin.py. Say so instead of a bare 500.
+        raise AppError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="not_initialized",
+            message="The application is not set up yet: no administrator account exists",
+        ) from None
 
     # Admins take precedence over CPOs on username collision (creation rejects
     # cross-role duplicates). A single verify_password call always runs to

@@ -5,7 +5,8 @@ Runs at every startup but is a no-op once the database holds an admin
 account. On the first boot after upgrading, it reads config.json and the
 per-CPO data directories, inserts everything in a single transaction, then
 archives the JSON files (DATA_DIR/{cpo_id} → DATA_DIR/_migrated_json/{cpo_id},
-config.json → config.json.migrated) so the originals survive as a backup.
+config.json → config.json.migrated, with its password hashes blanked) so the
+originals survive as a backup.
 
 Any parse or insert error rolls the transaction back, leaves the JSON files
 untouched and aborts startup — the app never boots with partial data.
@@ -31,6 +32,62 @@ from utils import new_id
 logger = logging.getLogger("uvicorn.error")
 
 ARCHIVE_DIR_NAME = "_migrated_json"
+
+# What the archived config.json keeps in place of each password hash. The
+# hashes live in the database from the import on; a second copy lying in the
+# config volume is only something to steal and crack offline.
+REDACTED = "<redacted after import>"
+
+# Hashes published in config.example.json up to v1.7 — their password
+# ("changeme") is public, so an install must never start with them.
+_PUBLISHED_EXAMPLE_HASHES = frozenset({
+    "$2b$12$qKa6siKKz1cmnEFwuH/zR.1S5MBZalULPzXIiEtDptm4y9hD.ZJne",
+    "$2b$12$KqL0dMS1rbhsGk0QVw8Jy.JJbIfD.2gmRWznimK1BlUcZLzT79efK",
+})
+
+
+def _check_not_example(cfg: "_LegacyConfig") -> None:
+    """Abort the import if config.json is a copy of the example: either its
+    placeholder hashes (nobody could log in) or the old example's real ones
+    (everybody could)."""
+    for account in [cfg.admin, *cfg.cpos]:
+        h = account.password_hash
+        if h in _PUBLISHED_EXAMPLE_HASHES or not h.startswith("$2"):
+            raise ValueError(
+                f"The password hash of '{account.username}' in {config.CONFIG_PATH} is the "
+                "placeholder from config.example.json, not a real bcrypt hash. Remove the "
+                "file and create the first admin with scripts/create_admin.py."
+            )
+
+
+def _redact_hashes(path: Path) -> bool:
+    """Replace every password_hash in an archived config with REDACTED.
+    Returns True if the file was rewritten."""
+    data = _load_json(path)
+    accounts = [data.get("admin"), *data.get("admins", []), *data.get("cpos", [])]
+    stale = [a for a in accounts if isinstance(a, dict) and a.get("password_hash") not in (None, REDACTED)]
+    if not stale:
+        return False
+    for account in stale:
+        account["password_hash"] = REDACTED
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
+    return True
+
+
+def redact_archived_config() -> None:
+    """Scrub the hashes out of config.json.migrated — at archive time, and at
+    every startup for archives written before this existed. Best effort."""
+    archived = Path(config.CONFIG_PATH + ".migrated")
+    if not archived.is_file():
+        return
+    try:
+        if _redact_hashes(archived):
+            logger.info("Removed the password hashes from %s", archived)
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        logger.warning("Could not remove the password hashes from %s (%s)", archived, exc)
 
 
 # Legacy config.json shape: a single "admin" object without id/token_version
@@ -85,6 +142,7 @@ def _load_json(path: Path) -> dict:
 
 
 def migrate_legacy_json_if_needed() -> None:
+    redact_archived_config()
     engine = get_engine()
     with engine.begin() as conn:
         admin_count = conn.execute(select(func.count()).select_from(S.admins)).scalar()
@@ -105,6 +163,7 @@ def migrate_legacy_json_if_needed() -> None:
         imported_dirs: list[Path] = []
         try:
             cfg = _LegacyConfig.model_validate(_load_json(Path(config.CONFIG_PATH)))
+            _check_not_example(cfg)
             conn.execute(
                 S.admins.insert().values(
                     id=1, token_version=0, **cfg.admin.model_dump(mode="json")
@@ -213,6 +272,7 @@ def migrate_legacy_json_if_needed() -> None:
             os.rename(cpo_dir, archive_root / cpo_dir.name)
         # Rename in place: the config volume may be a different mount.
         os.rename(config.CONFIG_PATH, config.CONFIG_PATH + ".migrated")
+        redact_archived_config()
         logger.info("Legacy JSON files archived under %s", archive_root)
     except OSError as exc:
         logger.warning(

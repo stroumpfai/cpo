@@ -68,9 +68,9 @@ def test_create_cpo_success(client, seeded_config, admin_headers):
 
 
 def test_create_cpo_password_over_72_bytes(client, seeded_config, admin_headers):
-    """A password longer than bcrypt's 72-byte limit is accepted and remains
-    verifiable at login (regression: bcrypt 5 raises instead of silently
-    truncating on hash/verify)."""
+    """A password longer than bcrypt's 72-byte limit is refused: bcrypt would
+    ignore its tail. (Accounts that already have one keep working — see
+    test_hardening_minor.test_an_existing_long_password_still_logs_in.)"""
     long_password = "Xk7Qm2Vt9Zr4Wb" * 6
     assert len(long_password.encode()) > 72
     r = client.post(
@@ -83,12 +83,13 @@ def test_create_cpo_password_over_72_bytes(client, seeded_config, admin_headers)
         },
         headers=admin_headers,
     )
-    assert r.status_code == 201
+    assert r.status_code == 422
+    assert r.json()["code"] == "password_too_long"
     login = client.post(
         "/api/auth/login",
         json={"username": "longpw", "password": long_password},
     )
-    assert login.status_code == 200
+    assert login.status_code == 401   # no account was created
 
 
 def test_create_cpo_duplicate_username(client, seeded_config, admin_headers):

@@ -31,6 +31,10 @@ JWT_EXPIRY_DAYS = 14
 GRACE_PERIOD_MINUTES = 2
 RATE_LIMIT_SECONDS = 5
 
+# Upper bound on the orders one session accepts. Far above any real team
+# lunch; it only stops a leaked link from filling the database.
+MAX_ORDERS_PER_SESSION = int(os.getenv("MAX_ORDERS_PER_SESSION", "1000"))
+
 # Team invite links expire after this long if unused
 TEAM_INVITE_EXPIRY_HOURS = 24
 

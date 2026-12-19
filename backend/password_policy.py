@@ -26,17 +26,35 @@ def _load_wordlist() -> tuple[frozenset[str], frozenset[str]]:
             # Separate into exact match and substring check (8+ chars to avoid false positives)
             exact_match = words
             substring_check = frozenset(w for w in words if len(w) >= 8)
+            if not words:
+                raise RuntimeError(f"Common-password wordlist {path} is empty")
             return exact_match, substring_check
-    # Fallback: empty sets (validation will still check username + forbidden words)
-    return frozenset(), frozenset()
+    # Fail closed: without the list the "too common" check would silently
+    # pass everything, so refuse to start instead.
+    raise RuntimeError(
+        "Common-password wordlist not found (looked in: "
+        + ", ".join(str(p) for p in paths_to_try) + ")"
+    )
 
 
 _WORST_PASSWORDS_EXACT, _WORST_PASSWORDS_SUBSTRING = _load_wordlist()
 
 _FORBIDDEN_SUBSTRINGS = frozenset({"cpo", "pizza", "chief", "officer"})
 
+# bcrypt reads the first 72 bytes only (utils.hash_password clamps to that).
+# Accepting more would store a password whose tail is never checked.
+MAX_PASSWORD_BYTES = 72
+
 
 def validate_password(password: str, username: str) -> None:
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="password_too_long",
+            message=f"Password is too long (at most {MAX_PASSWORD_BYTES} bytes).",
+            params={"max": MAX_PASSWORD_BYTES},
+        )
+
     pw_lower = password.lower()
 
     # Check if password is in the OWASP list (exact match)

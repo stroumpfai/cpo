@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from email_validator import EmailNotValidError, validate_email
 from fastapi import status
 
+import config
 from config import RATE_LIMIT_SECONDS
 from error_codes import AppError
 from models import (
@@ -232,6 +233,14 @@ def submit_order(
             status_code=status.HTTP_403_FORBIDDEN,
             code="session_closed",
             message="Session is closed",
+        )
+
+    # Read at call time so the limit can be tuned (and tested) without a reload.
+    if len(session.orders) + len(items) > config.MAX_ORDERS_PER_SESSION:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="session_full",
+            message="This session has reached its maximum number of orders",
         )
 
     menus = _menus_for_session(team.id, session)

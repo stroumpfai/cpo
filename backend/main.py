@@ -13,7 +13,7 @@ from starlette.responses import PlainTextResponse
 
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from config import MAX_BODY_BYTES
+from config import COOKIE_SECURE, MAX_BODY_BYTES
 from error_codes import AppError
 from models import VersionResponse
 from routers import admin, auth, cpo, join, orders
@@ -80,6 +80,12 @@ class _SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        # Only where the deployment is declared HTTPS (the same switch that
+        # makes the auth cookie Secure): sent over plain HTTP it is ignored,
+        # but a local plain-HTTP run should not advertise it either. No
+        # includeSubDomains — this app cannot speak for sibling hosts.
+        if COOKIE_SECURE:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
 

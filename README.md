@@ -209,7 +209,8 @@ temporary data directory, and wipes that database between tests. Point it at a
 listening there — a dev server, a running container — the suite silently tests
 that instance and deletes its data. It also needs `config/test-config.json`
 (gitignored) holding the admin account the fixtures seed; copy
-`config/config.example.json` and set the credentials from `e2e/fixtures.js`.
+`config/config.example.json` and replace its placeholder `password_hash` with a bcrypt
+hash of the admin password in `e2e/fixtures.js` (the placeholders are refused on import).
 
 Test coverage includes:
 - **Unit**: Pydantic models, storage I/O, session status computation, password hashing
@@ -234,6 +235,7 @@ All configuration is via environment variables (`.env` file or passed directly t
 | `LOGIN_MAX_ATTEMPTS` | no | `5` | Login attempts allowed per client IP per minute (HTTP 429 beyond) |
 | `LOGIN_MAX_FAILURES` | no | `10` | Failed password checks allowed per account per 15 minutes, whatever IP they come from. Beyond it the account refuses every password check (login, change password, teammate reset/removal) until the window passes or its password is reset |
 | `IP_RETENTION_DAYS` | no | `7` | Days after a session ended at which the client IP of its orders is removed (the order itself stays). `0` keeps IPs for as long as the session exists. How long sessions are kept is each team's own setting, not an environment variable |
+| `MAX_ORDERS_PER_SESSION` | no | `1000` | Orders one session accepts before answering 409 `session_full`. A safeguard against a leaked order link filling the database, not a feature |
 | `DATABASE_PATH` | no | `/app/data/cpo.db` | Path to the SQLite database file |
 | `CONFIG_PATH` | no | `/app/config/config.json` | Legacy credentials file — only read once, for the JSON→SQLite import |
 | `DATA_DIR` | no | `/app/data` | Data directory (holds the database; legacy JSON session files are imported from here) |
@@ -446,7 +448,9 @@ Full spec in [`spec/specification.md`](spec/specification.md).
 
 ## Security Notes
 
-- Passwords hashed with bcrypt (12 rounds)
+- Passwords hashed with bcrypt (12 rounds); at most 72 bytes, the length bcrypt actually checks
+- `Strict-Transport-Security` sent whenever `COOKIE_SECURE` is on (the default)
+- The archived legacy `config.json.migrated` keeps no password hashes
 - JWT signed with HS256; set a strong `JWT_SECRET` in production
 - Browsers authenticate via an `HttpOnly; Secure; SameSite=strict` cookie (not readable from JS, so XSS cannot exfiltrate the token); `Authorization: Bearer` is still accepted for API clients
 - Request bodies are capped at 1 MB (HTTP 413 above that)

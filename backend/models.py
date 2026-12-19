@@ -650,7 +650,9 @@ class OrderItem(BaseModel):
     # 254 for emails) is enforced in order_service — the only layer that
     # knows which mode the team link's CPO is in.
     member_name: str = Field(min_length=1, max_length=254)
-    pizza_id: str
+    # Ids are UUIDs (36 chars). Capped because an unknown id is echoed back
+    # in the "not found in menu" error.
+    pizza_id: str = Field(min_length=1, max_length=64)
     comment: Annotated[str, Field(min_length=1, max_length=100)] | None = None
 
 
