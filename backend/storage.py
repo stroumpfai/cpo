@@ -334,6 +334,14 @@ def upgrade_password_hash(role: str, account_id, new_hash: str, expected_hash: s
     return result.rowcount > 0
 
 
+def record_login(role: str, account_id, at: str) -> None:
+    """Note a successful sign-in. Touches last_login_at only — in particular
+    not token_version, so recording a login never signs anybody out."""
+    table = _account_table(role)
+    with get_engine().begin() as conn:
+        conn.execute(update(table).where(table.c.id == account_id).values(last_login_at=at))
+
+
 def _account_table(role: str):
     if role == "admin":
         return S.admins

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../api.js';
 import { clearAuth } from '../utils/auth.js';
 import { utcHhmmToLocal } from '../utils/time.js';
-import { formatIsoDate } from '../utils/format.js';
+import { formatDateTime, formatIsoDate } from '../utils/format.js';
 import { applyAccountLanguage } from '../i18n/index.js';
 import { LOCALES } from '../i18n/locales.js';
 import { translateApiError } from '../i18n/apiError.js';
@@ -72,6 +72,13 @@ export function AdminPanel() {
 
   const navigate = useNavigate();
   const { t, i18n } = useTranslation();
+
+  // Accounts that have not signed in since last logins are recorded have none.
+  const lastLogin = iso => (
+    iso
+      ? formatDateTime(iso, i18n.language, { dateStyle: 'short', timeStyle: 'short' })
+      : t('admin.neverLoggedIn')
+  );
 
   // ── Data loading ─────────────────────────────────────────────────────────
   async function loadTeams() {
@@ -448,6 +455,7 @@ export function AdminPanel() {
                 <tr>
                   <th>{t('admin.colTeamAccount')}</th>
                   <th>{t('admin.email')}</th>
+                  <th>{t('admin.colLastLogin')}</th>
                   <th>{t('admin.colPastSessions')}</th>
                   <th>{t('admin.colActions')}</th>
                 </tr>
@@ -479,7 +487,7 @@ export function AdminPanel() {
                     <Fragment key={team.team_id}>
                       {/* Team header row */}
                       <tr style={{ background: 'var(--color-surface)' }}>
-                        <td colSpan={2}>
+                        <td colSpan={3}>
                           {isEditingTeam ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                               <div className="row" style={{ gap: 6 }}>
@@ -519,7 +527,7 @@ export function AdminPanel() {
 
                       {isExpanded && stat && (
                         <tr>
-                          <td colSpan={4} style={{ background: 'var(--color-surface)' }}>
+                          <td colSpan={5} style={{ background: 'var(--color-surface)' }}>
                             <div className="text-sm" style={{ padding: '4px 8px' }}>
                               {stat.latest_sessions.map(s => (
                                 <div key={s.session_id} className="row" style={{ gap: 12 }}>
@@ -564,6 +572,8 @@ export function AdminPanel() {
                                 <span className="text-soft">{member.email}</span>
                               )}
                             </td>
+
+                            <td className="text-soft">{lastLogin(member.last_login_at)}</td>
 
                             <td />
 
@@ -686,6 +696,7 @@ export function AdminPanel() {
                 <tr>
                   <th>{t('admin.username')}</th>
                   <th>{t('admin.colCreated')}</th>
+                  <th>{t('admin.colLastLogin')}</th>
                   <th>{t('admin.colActions')}</th>
                 </tr>
               </thead>
@@ -702,6 +713,7 @@ export function AdminPanel() {
                       <td className="text-soft">
                         {formatIsoDate(admin.created_at, i18n.language)}
                       </td>
+                      <td className="text-soft">{lastLogin(admin.last_login_at)}</td>
                       <td>
                         {isReseting && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

@@ -1,5 +1,7 @@
+import logging
 import os
 import time
+from datetime import datetime, timezone
 
 from typing import Annotated
 
@@ -16,6 +18,8 @@ from storage import load_config
 from utils import hash_password, needs_rehash, verify_password
 
 router = APIRouter(tags=["auth"])
+
+logger = logging.getLogger("uvicorn.error")
 
 _bearer_optional = HTTPBearer(auto_error=False)
 
@@ -76,9 +80,16 @@ def _set_auth_cookie(response: Response, token: str) -> None:
 
 @router.post("/login", response_model=LoginResponse)
 def login(body: LoginRequest, request: Request, response: Response):
-    _check_login_rate_limit(request.client.host if request.client else "unknown")
-    # Per account, whatever address the attempts come from — see login_guard.
-    login_guard.check(body.username)
+    ip = request.client.host if request.client else "unknown"
+    # Every attempt leaves one log line, successful or not. %r keeps a
+    # username with line breaks in it from forging further lines.
+    try:
+        _check_login_rate_limit(ip)
+        # Per account, whatever address the attempts come from — see login_guard.
+        login_guard.check(body.username)
+    except AppError:
+        logger.warning("Login blocked (too many attempts): username=%r ip=%s", body.username, ip)
+        raise
     try:
         cfg = load_config()
     except FileNotFoundError:
@@ -99,6 +110,7 @@ def login(body: LoginRequest, request: Request, response: Response):
     hash_to_check = account.password_hash if account else _dummy_hash()
     if not verify_password(body.password, hash_to_check) or account is None:
         login_guard.record_failure(body.username)
+        logger.warning("Login failed (invalid credentials): username=%r ip=%s", body.username, ip)
         raise AppError(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="invalid_credentials",
@@ -115,6 +127,10 @@ def login(body: LoginRequest, request: Request, response: Response):
             hash_password(body.password),
             expected_hash=account.password_hash,
         )
+
+    role = "admin" if admin is not None else "cpo"
+    storage.record_login(role, account.id, datetime.now(tz=timezone.utc).isoformat())
+    logger.info("Login succeeded: role=%s username=%r ip=%s", role, body.username, ip)
 
     if admin is not None:
         token = create_token(user_id=str(admin.id), role="admin", version=admin.token_version)

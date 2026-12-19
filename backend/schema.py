@@ -38,6 +38,8 @@ admins = Table(
     # UI language tag ("en", "de-CH", "fr-CH", "it-CH"); NULL = no explicit
     # choice, follow the browser. A per-login preference, not a team setting.
     Column("language", Text, nullable=True),
+    # ISO timestamp of the last successful sign-in; NULL = none recorded yet.
+    Column("last_login_at", Text, nullable=True),
 )
 
 teams = Table(
@@ -79,6 +81,8 @@ cpos = Table(
     Column("token_version", Integer, nullable=False, server_default="0"),
     # See admins.language — same per-login meaning.
     Column("language", Text, nullable=True),
+    # See admins.last_login_at. Joining through an invite counts as a sign-in.
+    Column("last_login_at", Text, nullable=True),
 )
 
 team_invites = Table(

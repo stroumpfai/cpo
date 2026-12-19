@@ -198,6 +198,8 @@ def redeem_invite(token: str, username: str, email: str, password: str) -> CPORe
         email=email,
         password_hash=hash_password(password),
         created_at=now,
+        # Redeeming an invite signs the new login in straight away.
+        last_login_at=now,
     )
     # Single-use, race-safe: one transaction marks the invite used (only while
     # used_at is still NULL) and inserts the login. A duplicate caught by the

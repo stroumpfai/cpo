@@ -11,7 +11,7 @@ from models import (
     CreateAdminRequest,
     CreateCPORequest,
     ResetPasswordRequest,
-    TeamMemberResponse,
+    AdminTeamMemberResponse,
     UpdateCPOEmailRequest,
     UpdateLanguageRequest,
     UpdateTeamNameRequest,
@@ -54,7 +54,7 @@ def create_cpo(body: CreateCPORequest, user: Admin):
     )
 
 
-@router.put("/cpos/{cpo_id}", response_model=TeamMemberResponse)
+@router.put("/cpos/{cpo_id}", response_model=AdminTeamMemberResponse)
 def update_cpo_email(cpo_id: str, body: UpdateCPOEmailRequest, user: Admin):
     return admin_service.update_cpo_email(cpo_id, body.email)
 
@@ -69,7 +69,7 @@ def delete_cpo(cpo_id: str, user: Admin):
     admin_service.delete_cpo(cpo_id)
 
 
-@router.post("/cpos/{cpo_id}/reset-password", response_model=TeamMemberResponse)
+@router.post("/cpos/{cpo_id}/reset-password", response_model=AdminTeamMemberResponse)
 def reset_password(cpo_id: str, body: ResetPasswordRequest, user: Admin):
     return admin_service.reset_password(cpo_id, body.new_password)
 

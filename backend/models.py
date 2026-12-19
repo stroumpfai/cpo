@@ -47,6 +47,7 @@ class AdminRecord(LanguagePreference):
     password_hash: str
     created_at: datetime
     token_version: int = 0    # incremented on password reset to invalidate existing JWTs
+    last_login_at: datetime | None = None  # last successful sign-in; None = none recorded
 
 
 class TeamRecord(BaseModel):
@@ -89,6 +90,7 @@ class CPORecord(LanguagePreference):
     password_hash: str
     created_at: datetime
     token_version: int = 0    # incremented on password reset to invalidate existing JWTs
+    last_login_at: datetime | None = None  # last successful sign-in; None = none recorded
 
 
 class TeamInvite(BaseModel):
@@ -236,6 +238,7 @@ class AdminResponse(BaseModel):
     id: int
     username: str
     created_at: datetime
+    last_login_at: datetime | None = None
     is_self: bool = False
 
 
@@ -298,6 +301,12 @@ class TeamMemberResponse(BaseModel):
     is_self: bool = False
 
 
+class AdminTeamMemberResponse(TeamMemberResponse):
+    """A CPO login as an admin sees it. The last sign-in is for admins only,
+    which is why it is not on TeamMemberResponse (teammates get that one)."""
+    last_login_at: datetime | None = None
+
+
 class AdminTeamResponse(BaseModel):
     """A team plus its member logins, as shown on the admin CPO management screen."""
     team_id: str
@@ -306,7 +315,7 @@ class AdminTeamResponse(BaseModel):
     currency: str
     member_identifier: Literal["name", "email"]
     created_at: datetime
-    members: list[TeamMemberResponse]
+    members: list[AdminTeamMemberResponse]
 
 
 class SessionUsageRow(BaseModel):

@@ -12,7 +12,7 @@ from models import (
     CPORecord,
     CPOUsageStats,
     SessionUsageItem,
-    TeamMemberResponse,
+    AdminTeamMemberResponse,
     TeamRecord,
 )
 from password_policy import validate_password
@@ -71,9 +71,10 @@ def conflict_error(conflict: AccountConflict) -> AppError:
     )
 
 
-def _member_response(cpo: CPORecord) -> TeamMemberResponse:
-    return TeamMemberResponse(
-        id=cpo.id, username=cpo.username, email=cpo.email, created_at=cpo.created_at
+def _member_response(cpo: CPORecord) -> AdminTeamMemberResponse:
+    return AdminTeamMemberResponse(
+        id=cpo.id, username=cpo.username, email=cpo.email, created_at=cpo.created_at,
+        last_login_at=cpo.last_login_at,
     )
 
 
@@ -94,10 +95,7 @@ def _team_to_response(team: TeamRecord, members: list[CPORecord]) -> AdminTeamRe
         currency=team.currency,
         member_identifier=team.member_identifier,
         created_at=team.created_at,
-        members=[
-            TeamMemberResponse(id=c.id, username=c.username, email=c.email, created_at=c.created_at)
-            for c in members
-        ],
+        members=[_member_response(c) for c in members],
     )
 
 
@@ -191,7 +189,7 @@ def create_cpo(username: str, email: str, team_name: str, initial_password: str)
     raise RuntimeError("Could not generate a unique team link")
 
 
-def update_cpo_email(cpo_id: str, email: str) -> TeamMemberResponse:
+def update_cpo_email(cpo_id: str, email: str) -> AdminTeamMemberResponse:
     cfg = load_config()
     cpo = next((c for c in cfg.cpos if c.id == cpo_id), None)
     if cpo is None:
@@ -235,7 +233,7 @@ def delete_cpo(cpo_id: str) -> None:
         raise _cpo_not_found()
 
 
-def reset_password(cpo_id: str, new_password: str) -> TeamMemberResponse:
+def reset_password(cpo_id: str, new_password: str) -> AdminTeamMemberResponse:
     cfg = load_config()
     cpo = next((c for c in cfg.cpos if c.id == cpo_id), None)
     if cpo is None:
@@ -294,6 +292,7 @@ def list_admins(actor_id: int) -> list[dict]:
             "id": a.id,
             "username": a.username,
             "created_at": a.created_at,
+            "last_login_at": a.last_login_at,
             "is_self": a.id == actor_id,
         }
         for a in load_config().admins

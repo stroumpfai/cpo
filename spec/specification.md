@@ -391,6 +391,9 @@ Order submission endpoint includes rate limiting:
 
 **GET /api/admin/cpos**
 - **Response**: `[{ "id": "uuid", "username": "string", "team_name": "string", ... }]`
+- **Notes**: Each member login carries `last_login_at` (ISO timestamp of its last successful
+  sign-in, `null` if none has been recorded). `GET /api/admin/admins` returns the same field per
+  admin. The field is not part of any CPO-facing response.
 
 ### 9.3 CPO Endpoints
 
