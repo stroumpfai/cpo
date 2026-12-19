@@ -11,8 +11,9 @@ from config import COOKIE_SECURE, JWT_EXPIRY_DAYS
 from error_codes import AppError
 from models import LoginRequest, LoginResponse
 from security import AUTH_COOKIE_NAME, create_token, revoke_token
+import storage
 from storage import load_config
-from utils import hash_password, verify_password
+from utils import hash_password, needs_rehash, verify_password
 
 router = APIRouter(tags=["auth"])
 
@@ -104,6 +105,16 @@ def login(body: LoginRequest, request: Request, response: Response):
             message="Invalid credentials",
         )
     login_guard.clear(body.username)
+
+    # The only moment the plain password is at hand: move a legacy bcrypt hash
+    # (or one with outdated parameters) to the current Argon2id settings.
+    if needs_rehash(account.password_hash):
+        storage.upgrade_password_hash(
+            "admin" if admin is not None else "cpo",
+            account.id,
+            hash_password(body.password),
+            expected_hash=account.password_hash,
+        )
 
     if admin is not None:
         token = create_token(user_id=str(admin.id), role="admin", version=admin.token_version)

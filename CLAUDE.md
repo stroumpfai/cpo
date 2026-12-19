@@ -71,7 +71,7 @@ See `spec/specification.md` §7 for full schemas. Key entities:
 - **Login limits**: 5 attempts per IP per minute, plus 10 *failed* password checks per account per 15 minutes regardless of IP (`backend/login_guard.py`). The account limit covers every password check — login, both change-password endpoints, and the own-password confirmation on teammate reset/removal — and answers 429 `too_many_logins` even for the right password and for unknown usernames. A password reset by an admin or teammate lifts it
 - **IP tracking**: CPO sees client IP in order summary (identifies coordinated spam); the IP is blanked `IP_RETENTION_DAYS` (7) after the session ended
 - **Session link**: Random alphanumeric 16+ chars, unique per team (prevents guessing); any CPO of the team can replace it from Settings if it leaks
-- **Password hashing**: bcrypt, minimum 10 rounds. New passwords are capped at 72 bytes (422 `password_too_long`) because bcrypt ignores the rest; older, longer ones still verify
+- **Password hashing**: Argon2id (`ARGON2_*` in `backend/config.py`: 19 MiB, 2 iterations, parallelism 1). New passwords are capped at 256 bytes (422 `password_too_long`). bcrypt hashes from before the move still verify and are replaced at the next successful login (see decision 20)
 - **Order cap**: a session accepts at most `MAX_ORDERS_PER_SESSION` (1000) orders, then 409 `session_full`
 - **Transport**: `Strict-Transport-Security: max-age=31536000` on every response while `COOKIE_SECURE` is on
 - **Input validation**: Sanitize all user inputs; validate pizza prices ≥ 0.01, name/pizza name required
@@ -251,6 +251,8 @@ See `spec/specification.md` §9 for full spec. Essential endpoints:
 
 19. **Retention: IPs go after a week, sessions only when the team says so**: `services/retention_service.py` runs at startup and every hour. It blanks `orders.client_ip` (to `''`, the column is NOT NULL) `IP_RETENTION_DAYS` after a session ended — a deployment-wide rule, because the IP only serves to spot spam while the session runs. Deleting whole sessions is the team's choice: `teams.retention_days` (NULL = keep forever, the default, so an update never deletes data unannounced), set in Settings; saving it only stores the period and the next run applies it. The same module backs the manual actions on the Stats page (delete one session, delete all before a day). Only closed sessions are ever touched, and "ended" is the scheduled end plus grace even for a session force-closed early — erring on the side of keeping. Deleted sessions vanish from statistics; nothing is anonymised and kept
 
+20. **Argon2id, with bcrypt hashes upgraded at login rather than converted**: `utils.hash_password` only produces Argon2id; `utils.verify_password` dispatches on the stored prefix (`$argon2…` or legacy `$2…`) and treats anything else as a mismatch. A hash cannot be converted without the password, so the move happens in `POST /api/auth/login`, the one place the plain password is at hand: after a successful check, `utils.needs_rehash` (bcrypt, or Argon2 with parameters below the configured ones) triggers `storage.upgrade_password_hash`. That write deliberately does **not** bump `token_version` — the password did not change, so no device is signed out — and only applies while the row still holds the hash that was verified, so it cannot undo a concurrent password change. Accounts that never log in keep their bcrypt hash, which is why `bcrypt` stays in `requirements.txt`; drop it once no `password_hash` starts with `$2`. The parameters are the OWASP baseline rather than argon2-cffi's 64 MiB default because login runs in the thread pool and memory is per hash in progress. An image older than this change cannot verify Argon2 hashes, so rolling back locks out every account that has logged in since. The legacy JSON importer still expects bcrypt hashes — that is all a pre-SQLite `config.json` ever held
+
 ## Common Development Commands
 
 ```bash
@@ -289,7 +291,7 @@ APP_VERSION=1.5.0 GIT_COMMIT=$(git rev-parse --short HEAD) docker compose build
 
 ## Security Checklist
 
-- [ ] Bcrypt password hashing (min 10 rounds)
+- [ ] Argon2id password hashing (≥ 19 MiB, 2 iterations); legacy bcrypt hashes upgraded at login
 - [ ] JWT validation on protected routes
 - [ ] Rate limiting on `/api/orders/{link}/submit` (1 per IP per 5s)
 - [ ] Client IP captured with each order

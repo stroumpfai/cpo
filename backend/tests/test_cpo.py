@@ -60,12 +60,12 @@ def test_change_password_success(client, seeded_config, cpo_headers):
     assert login.status_code == 200
 
 
-def test_change_password_over_72_bytes(client, seeded_config, cpo_headers):
-    """A new password longer than bcrypt's 72-byte limit is refused: bcrypt
-    would ignore its tail. The current password stays in force."""
+def test_change_password_over_the_length_limit(client, seeded_config, cpo_headers):
+    """A new password over MAX_PASSWORD_BYTES is refused. The current
+    password stays in force."""
     from tests.conftest import CPO_PASSWORD
-    long_password = "Xk7Qm2Vt9Zr4Wb" * 6
-    assert len(long_password.encode()) > 72
+    long_password = "Xk7Qm2Vt9Zr4Wb" * 20
+    assert len(long_password.encode()) > 256
     r = client.post(
         "/api/cpo/change-password",
         json={

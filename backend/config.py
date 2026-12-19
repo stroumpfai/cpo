@@ -54,7 +54,12 @@ IP_RETENTION_DAYS = int(os.getenv("IP_RETENTION_DAYS", "7"))
 RETENTION_INTERVAL_SECONDS = 3600
 
 # Security
-BCRYPT_ROUNDS = 12
+# Argon2id, OWASP baseline. Memory is per hash in progress: login runs in the
+# thread pool, so the worst case is (pool size x ARGON2_MEMORY_KIB).
+# Raising any of these upgrades each stored hash at its owner's next login.
+ARGON2_TIME_COST = 2
+ARGON2_MEMORY_KIB = 19456   # 19 MiB
+ARGON2_PARALLELISM = 1
 MIN_LINK_LENGTH = 16
 
 # Maximum accepted request body size (menu imports are the largest legitimate payload)

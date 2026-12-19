@@ -19,11 +19,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
-# Dependencies (bcrypt, SQLAlchemy, alembic) live in the backend venv, not in
+# Dependencies (argon2-cffi, SQLAlchemy, alembic) live in the backend venv, not in
 # the system Python. If they're missing, find the project venv and re-execute.
 # ---------------------------------------------------------------------------
 try:
-    import bcrypt  # noqa: F401
+    import argon2  # noqa: F401
     import sqlalchemy  # noqa: F401
     import alembic  # noqa: F401
 except ModuleNotFoundError:
@@ -48,14 +48,11 @@ except ModuleNotFoundError:
 _BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(_BACKEND_DIR))
 
-BCRYPT_ROUNDS = 12
-
 
 def hash_password(plain: str) -> str:
-    # bcrypt only accounts for the first 72 bytes; clamp explicitly so passwords
-    # over that length hash the same way they did before bcrypt 5 made the
-    # implicit truncation raise ValueError instead.
-    return bcrypt.hashpw(plain.encode()[:72], bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
+    # Same Argon2id parameters as the app (backend/utils.py).
+    from utils import hash_password as _hash
+    return _hash(plain)
 
 
 def main():

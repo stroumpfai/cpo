@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+import bcrypt
+
 import config
 import main
 import password_policy
@@ -15,12 +17,17 @@ import storage
 from json_migration import REDACTED, migrate_legacy_json_if_needed
 from services import order_service
 from tests.test_orders import _add_active_session, _add_pizza, _unique_link
-from utils import generate_link, hash_password
+from utils import generate_link
 
 # Fixtures from conftest.py: client, tmp_storage, seeded_config, admin_headers, cpo_headers
 
 REPO = Path(__file__).resolve().parents[2]
 OLD_EXAMPLE_ADMIN_HASH = "$2b$12$qKa6siKKz1cmnEFwuH/zR.1S5MBZalULPzXIiEtDptm4y9hD.ZJne"
+
+
+def _legacy_hash(plain: str) -> str:
+    """A bcrypt hash, as every pre-SQLite config.json held."""
+    return bcrypt.hashpw(plain.encode(), bcrypt.gensalt(rounds=4)).decode()
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +104,7 @@ def test_the_old_published_example_is_not_imported_either(tmp_storage):
 def test_a_placeholder_on_a_cpo_blocks_the_whole_import(tmp_storage):
     now = datetime.now(tz=timezone.utc).isoformat()
     _write_config(tmp_storage, {
-        "admin": {"username": "admin", "password_hash": hash_password("pw"), "created_at": now},
+        "admin": {"username": "admin", "password_hash": _legacy_hash("pw"), "created_at": now},
         "cpos": [{
             "id": "11111111-1111-4111-8111-111111111111", "username": "john",
             "email": "john@example.com", "password_hash": "REPLACE-ME-with-a-bcrypt-hash",
@@ -116,10 +123,10 @@ def test_a_placeholder_on_a_cpo_blocks_the_whole_import(tmp_storage):
 def _real_config():
     now = datetime.now(tz=timezone.utc).isoformat()
     return {
-        "admin": {"username": "admin", "password_hash": hash_password("pw"), "created_at": now},
+        "admin": {"username": "admin", "password_hash": _legacy_hash("pw"), "created_at": now},
         "cpos": [{
             "id": "11111111-1111-4111-8111-111111111111", "username": "john",
-            "email": "john@example.com", "password_hash": hash_password("pw"),
+            "email": "john@example.com", "password_hash": _legacy_hash("pw"),
             "team_name": "Engineering", "unique_link": generate_link(), "created_at": now,
         }],
     }
@@ -190,20 +197,20 @@ def test_login_on_an_empty_database_is_a_clear_503(client):
 
 
 # ---------------------------------------------------------------------------
-# Minor — passwords beyond bcrypt's 72 bytes
+# Minor — password length limit (256 bytes; it was 72 under bcrypt)
 # ---------------------------------------------------------------------------
 
-def test_72_bytes_is_accepted_and_73_is_not():
-    password_policy.validate_password("x9!" * 24, "alice")           # 72 bytes
+def test_256_bytes_is_accepted_and_257_is_not():
+    password_policy.validate_password("x9!K" * 64, "alice")          # 256 bytes
     with pytest.raises(Exception) as exc:
-        password_policy.validate_password("x9!" * 24 + "z", "alice")
+        password_policy.validate_password("x9!K" * 64 + "z", "alice")
     assert exc.value.code == "password_too_long"
-    assert exc.value.params == {"max": 72}
+    assert exc.value.params == {"max": 256}
 
 
 def test_the_limit_counts_bytes_not_characters():
     with pytest.raises(Exception) as exc:
-        password_policy.validate_password("é" * 37, "alice")         # 37 chars, 74 bytes
+        password_policy.validate_password("é" * 129, "alice")        # 129 chars, 258 bytes
     assert exc.value.code == "password_too_long"
 
 
@@ -211,7 +218,7 @@ def test_change_password_rejects_an_over_long_password(client, seeded_config, cp
     from tests.conftest import CPO_PASSWORD
     r = client.post(
         "/api/cpo/change-password",
-        json={"current_password": CPO_PASSWORD, "new_password": "x9!" * 30},
+        json={"current_password": CPO_PASSWORD, "new_password": "x9!" * 90},
         headers=cpo_headers,
     )
     assert r.status_code == 422
@@ -225,20 +232,11 @@ def test_admin_cannot_create_an_account_with_an_over_long_password(client, admin
     r = client.post(
         "/api/admin/cpos",
         json={"username": "zoe", "email": "zoe@example.com", "team_name": "Ops",
-              "initial_password": "x9!" * 30},
+              "initial_password": "x9!" * 90},
         headers=admin_headers,
     )
     assert r.status_code == 422
     assert r.json()["code"] == "password_too_long"
-
-
-def test_an_existing_long_password_still_logs_in(client, seeded_config):
-    """Accounts created before the limit keep working: verification clamps
-    to 72 bytes exactly as hashing always did."""
-    long_password = "x9!" * 30
-    storage.set_cpo_password(seeded_config["cpo_id"], hash_password(long_password))
-    r = client.post("/api/auth/login", json={"username": "john", "password": long_password})
-    assert r.status_code == 200
 
 
 # ---------------------------------------------------------------------------

@@ -3,6 +3,8 @@ fastapi==0.168.1
 starlette==1.10.0
 uvicorn[standard]==0.58.0
 pydantic[email]==2.14.4
+argon2-cffi==25.1.0
+# Only verifies hashes made before the move to Argon2id; see utils.verify_password
 bcrypt==5.1.0
 PyJWT==2.15.1
 python-multipart==0.0.34

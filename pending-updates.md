@@ -99,6 +99,8 @@ vulnerable release — keep doing that after `npm update`.
 being silently truncated. `backend/utils.py` and `scripts/create_admin.py` clamp to
 `plain.encode()[:72]` to keep the old behavior; regression tests in `test_admin.py` and
 `test_cpo.py` cover it.
+*Superseded 2026-12-19:* new hashes are Argon2id; the clamp now only lives in the bcrypt
+branch of `utils.verify_password`, for hashes made before the move.
 
 **pytest 9 + pytest-asyncio 1.x (2026-07-26).** `backend/pytest.ini` sets
 `asyncio_mode = auto` and `asyncio_default_fixture_loop_scope = function`.

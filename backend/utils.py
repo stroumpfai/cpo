@@ -4,8 +4,22 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import bcrypt
+from argon2 import PasswordHasher
+from argon2.exceptions import Argon2Error, InvalidHashError
 
-from config import BCRYPT_ROUNDS, GRACE_PERIOD_MINUTES, MIN_LINK_LENGTH
+from config import (
+    ARGON2_MEMORY_KIB,
+    ARGON2_PARALLELISM,
+    ARGON2_TIME_COST,
+    GRACE_PERIOD_MINUTES,
+    MIN_LINK_LENGTH,
+)
+
+_hasher = PasswordHasher(
+    time_cost=ARGON2_TIME_COST,
+    memory_cost=ARGON2_MEMORY_KIB,
+    parallelism=ARGON2_PARALLELISM,
+)
 
 
 def new_id() -> str:
@@ -18,16 +32,40 @@ def generate_link(length: int = MIN_LINK_LENGTH) -> str:
 
 
 def hash_password(plain: str) -> str:
-    # bcrypt only accounts for the first 72 bytes; clamp explicitly so passwords
-    # over that length hash the same way they did before bcrypt 5 made the
-    # implicit truncation raise ValueError instead.
-    return bcrypt.hashpw(plain.encode()[:72], bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
+    """Argon2id, with the parameters from config."""
+    return _hasher.hash(plain)
+
+
+def _is_bcrypt(hashed: str) -> bool:
+    return hashed.startswith("$2")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
+    """Check a password against a stored hash, Argon2id or legacy bcrypt.
+
+    Anything that is neither, or that the library cannot parse, is a mismatch.
+    """
+    if _is_bcrypt(hashed):
+        # Hashes from before the move to Argon2id. bcrypt only accounts for
+        # the first 72 bytes and bcrypt 5 raises on more, so clamp as the old
+        # hash_password did.
+        try:
+            return bcrypt.checkpw(plain.encode()[:72], hashed.encode())
+        except ValueError:
+            return False
     try:
-        return bcrypt.checkpw(plain.encode()[:72], hashed.encode())
-    except ValueError:
+        return _hasher.verify(hashed, plain)
+    except (Argon2Error, InvalidHashError):
+        return False
+
+
+def needs_rehash(hashed: str) -> bool:
+    """True for a legacy bcrypt hash or an Argon2 one with outdated parameters."""
+    if _is_bcrypt(hashed):
+        return True
+    try:
+        return _hasher.check_needs_rehash(hashed)
+    except (Argon2Error, InvalidHashError):
         return False
 
 

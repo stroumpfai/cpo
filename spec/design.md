@@ -8,7 +8,7 @@
 | ASGI server | Uvicorn (with standard extras) | 0.32 |
 | Data validation | Pydantic v2 | 2.10 |
 | Authentication | PyJWT (HS256) | 2.10 |
-| Password hashing | bcrypt | 4.2 (12 rounds) |
+| Password hashing | Argon2id (argon2-cffi); bcrypt kept to verify older hashes | 25.1 (19 MiB, t=2, p=1) |
 | Frontend framework | React | 18.3 |
 | Frontend routing | React Router v6 | 6.28 |
 | Frontend bundler | Vite | 6.0 |

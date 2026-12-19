@@ -67,12 +67,10 @@ def test_create_cpo_success(client, seeded_config, admin_headers):
     assert "id" not in body   # top-level id is gone; it's team_id now
 
 
-def test_create_cpo_password_over_72_bytes(client, seeded_config, admin_headers):
-    """A password longer than bcrypt's 72-byte limit is refused: bcrypt would
-    ignore its tail. (Accounts that already have one keep working — see
-    test_hardening_minor.test_an_existing_long_password_still_logs_in.)"""
-    long_password = "Xk7Qm2Vt9Zr4Wb" * 6
-    assert len(long_password.encode()) > 72
+def test_create_cpo_password_over_the_length_limit(client, seeded_config, admin_headers):
+    """A password over MAX_PASSWORD_BYTES is refused and no account is created."""
+    long_password = "Xk7Qm2Vt9Zr4Wb" * 20
+    assert len(long_password.encode()) > 256
     r = client.post(
         "/api/admin/cpos",
         json={

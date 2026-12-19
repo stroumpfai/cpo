@@ -448,7 +448,7 @@ Full spec in [`spec/specification.md`](spec/specification.md).
 
 ## Security Notes
 
-- Passwords hashed with bcrypt (12 rounds); at most 72 bytes, the length bcrypt actually checks
+- Passwords hashed with Argon2id (19 MiB, 2 iterations, 1 lane); at most 256 bytes. Hashes from before the move (bcrypt) still verify and are replaced at their owner's next login
 - `Strict-Transport-Security` sent whenever `COOKIE_SECURE` is on (the default)
 - The archived legacy `config.json.migrated` keeps no password hashes
 - JWT signed with HS256; set a strong `JWT_SECRET` in production

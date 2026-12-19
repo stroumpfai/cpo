@@ -204,7 +204,7 @@ healthcheck:
 | Volumes | `/app/data` (required), `/app/config` (legacy imports only) |
 | Process | one uvicorn worker — see [Run one instance only](#run-one-instance-only) |
 
-Security defaults: bcrypt password hashing at 12 rounds, JWT auth (HS256, 14-day expiry) in an `HttpOnly` cookie, a strict Content-Security-Policy, a 1 MB request body cap, and rate limiting on both login and order submission.
+Security defaults: Argon2id password hashing (19 MiB, 2 iterations), JWT auth (HS256, 14-day expiry) in an `HttpOnly` cookie, a strict Content-Security-Policy, a 1 MB request body cap, and rate limiting on both login and order submission.
 
 ---
 

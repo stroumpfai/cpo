@@ -41,9 +41,9 @@ _WORST_PASSWORDS_EXACT, _WORST_PASSWORDS_SUBSTRING = _load_wordlist()
 
 _FORBIDDEN_SUBSTRINGS = frozenset({"cpo", "pizza", "chief", "officer"})
 
-# bcrypt reads the first 72 bytes only (utils.hash_password clamps to that).
-# Accepting more would store a password whose tail is never checked.
-MAX_PASSWORD_BYTES = 72
+# Argon2 has no length limit of its own; this only bounds the work one
+# request can ask for. (It was 72 while passwords were hashed with bcrypt.)
+MAX_PASSWORD_BYTES = 256
 
 
 def validate_password(password: str, username: str) -> None:

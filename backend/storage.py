@@ -316,6 +316,24 @@ def set_admin_password(
     )
 
 
+def upgrade_password_hash(role: str, account_id, new_hash: str, expected_hash: str) -> bool:
+    """Replace a stored hash of the same password with a stronger one.
+
+    Unlike set_*_password this leaves token_version alone: the password did
+    not change, so nobody is signed out. Only applies while the row still
+    holds expected_hash, so it cannot overwrite a password change that landed
+    in between.
+    """
+    table = _account_table(role)
+    with get_engine().begin() as conn:
+        result = conn.execute(
+            update(table)
+            .where(table.c.id == account_id, table.c.password_hash == expected_hash)
+            .values(password_hash=new_hash)
+        )
+    return result.rowcount > 0
+
+
 def _account_table(role: str):
     if role == "admin":
         return S.admins

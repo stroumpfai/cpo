@@ -508,7 +508,7 @@ Order submission endpoint includes rate limiting:
 - **Grace Period**: Enforce strict 2-minute grace period logic
 
 ### 10.3 Security
-- **Password Storage**: Bcrypt hashing (minimum 10 rounds)
+- **Password Storage**: Argon2id hashing (at least 19 MiB memory, 2 iterations); bcrypt hashes from earlier versions are verified and upgraded at login
 - **JWT**: HS256 algorithm, 1 month expiry
 - **CORS**: Restrict to same-origin or configured domains
 - **Input Validation**: Validate all user inputs (name length, price format, etc.)

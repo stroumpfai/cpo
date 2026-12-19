@@ -8,12 +8,19 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import create_engine, func, inspect, select
 
+import bcrypt
+
 import config as cfg_module
 import db
 import schema
 import storage
 from json_migration import migrate_legacy_json_if_needed
-from utils import generate_link, hash_password, new_id
+from utils import generate_link, new_id
+
+
+def _legacy_hash(plain: str) -> str:
+    """A bcrypt hash, as every pre-SQLite config.json held."""
+    return bcrypt.hashpw(plain.encode(), bcrypt.gensalt(rounds=4)).decode()
 
 # Fixtures from conftest.py: tmp_storage (fresh DB + patched legacy paths)
 
@@ -36,12 +43,12 @@ def legacy_tree(tmp_storage):
     now = datetime.now(tz=timezone.utc).isoformat()
 
     _write(config_path, {
-        "admin": {"username": "admin", "password_hash": hash_password("pw"), "created_at": now},
+        "admin": {"username": "admin", "password_hash": _legacy_hash("pw"), "created_at": now},
         "cpos": [{
             "id": CPO_ID,
             "username": "john",
             "email": "john@example.com",
-            "password_hash": hash_password("pw"),
+            "password_hash": _legacy_hash("pw"),
             "team_name": "Engineering",
             "unique_link": generate_link(),
             "created_at": now,
