@@ -1,0 +1,32 @@
+# Dependabot: security fixes for the app's dependencies, routine bumps for the
+# CI actions only.
+#
+# pip and npm are "security only": open-pull-requests-limit: 0 switches the
+# routine version-update PRs off, while PRs for a published advisory still
+# open (those need "Dependabot security updates" enabled in the repository
+# settings). Routine upgrades stay a deliberate, manual job — see
+# pending-updates.md. To get weekly version-update PRs as well, delete the
+# limit line of that ecosystem.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  # The workflows pin every action to a commit hash; this keeps those pins
+  # current, in one PR a month.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

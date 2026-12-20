@@ -1,0 +1,72 @@
+name: Security audit
+
+# Checks the dependencies and the Docker image against the public
+# vulnerability databases. A new advisory can appear without any change to the
+# code, hence the weekly schedule; GitHub emails the failed run.
+#
+# Run it by hand from the Actions tab ("Run workflow") at any time.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1" # Mondays 05:00 UTC
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python dependencies (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install pip-audit
+        run: pip install pip-audit
+      # Resolves requirements.txt in a scratch environment, so packages that
+      # are only pulled in indirectly are audited too.
+      - name: Audit backend/requirements.txt
+        run: pip-audit -r backend/requirements.txt
+
+  npm:
+    name: npm dependencies (npm audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # What ships in the bundle: any advisory fails.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev
+      # Build and test tooling never reaches users: only high and critical fail.
+      - name: Audit build and test tooling
+        run: npm audit --audit-level=high
+
+  image:
+    name: Docker image (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Built without the frontend bundle: it is static files, and the scan is
+      # after the OS packages of the base image and the installed Python packages.
+      - name: Build image
+        run: docker build --pull -t cpo-app:audit .
+      # Fails on high and critical findings that have a fix available; a
+      # finding with no fixed version yet is nothing you could act on.
+      - name: Scan image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: cpo-app:audit
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

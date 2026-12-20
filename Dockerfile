@@ -33,8 +33,11 @@ COPY --from=builder /usr/local/bin/uvicorn /usr/local/bin/uvicorn
 # Copy backend source (includes pre-built frontend in dist/ after `npm run build`)
 COPY backend/ ./
 
-# Ensure storage volume mount-points exist inside the image.
-RUN mkdir -p /app/config /app/data \
+# Ensure storage volume mount-points exist inside the image, and drop pip:
+# nothing is installed at runtime, and the packages pip bundles would otherwise
+# show up in the image's vulnerability scan.
+RUN python -m pip uninstall -y pip \
+    && mkdir -p /app/config /app/data \
     && adduser --disabled-password --gecos "" appuser \
     && chown -R appuser /app/config /app/data
 
