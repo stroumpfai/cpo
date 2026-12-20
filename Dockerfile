@@ -52,6 +52,9 @@ RUN apk upgrade --no-cache \
     && adduser -D -u 1000 appuser \
     && chown -R appuser /app/config /app/data
 
+# Default user. Any other non-root uid works too (`--user`, or CPO_UID with
+# docker compose) as long as it owns the mounted config and data folders:
+# nothing inside the image has to be writable.
 USER appuser
 
 EXPOSE 8002

@@ -55,12 +55,12 @@ from `.env` when you use `docker compose build` — see
 
 ```bash
 mkdir -p ./config ./data
-# The container runs as appuser (UID 1000). Give that UID write access to the bind-mounted dirs.
+# The container runs as UID 1000 unless CPO_UID says otherwise. Give that UID write access to the bind-mounted dirs.
 sudo chown -R 1000:1000 ./config ./data
 cp .env.example .env
 ```
 
-> **Note:** If your host user is already UID 1000 (check with `id -u`) the `chown` is a no-op and can be skipped.
+> **Note:** If your host user is already UID 1000 (check with `id -u`) the `chown` is a no-op and can be skipped. To run as a different user instead of changing the folders' owner, set `CPO_UID` (and `CPO_GID` if it differs) in `.env` to the owner of the two folders — any non-root id works.
 
 Edit `.env` and set a strong `JWT_SECRET`:
 
@@ -239,6 +239,8 @@ All configuration is via environment variables (`.env` file or passed directly t
 | `DATABASE_PATH` | no | `/app/data/cpo.db` | Path to the SQLite database file |
 | `CONFIG_PATH` | no | `/app/config/config.json` | Legacy credentials file — only read once, for the JSON→SQLite import |
 | `DATA_DIR` | no | `/app/data` | Data directory (holds the database; legacy JSON session files are imported from here) |
+| `CPO_UID` | no | `1000` | Numeric user id the container runs as. Read by `docker-compose.yml`, not by the app; it must own the mounted `config/` and `data/` folders. Do not use `0` (root). With plain `docker run`, pass `--user <uid>:<gid>` instead |
+| `CPO_GID` | no | same as `CPO_UID` | Numeric group id the container runs as |
 | `CPO_VERSION` | no | whatever was baked in at build | Version string shown in the UI. Overrides the baked-in value at **runtime** — applies on restart, no rebuild |
 | `CPO_COMMIT` | no | whatever was baked in at build | Commit shown in the version tooltip. Same runtime-override behaviour |
 

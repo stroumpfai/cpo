@@ -127,7 +127,7 @@ npm run build    # Production bundle
 
 ### Configuration
 - **config.json** format: See `spec/specification.md` §11.3 (legacy bootstrap; storage is SQLite now)
-- **Environment**: `JWT_SECRET` is required and must be at least 32 characters — the app refuses to start without it, with a shorter one, or with the `change-me…` documentation placeholder. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `IP_RETENTION_DAYS` (default 7, 0 = keep), `MAX_ORDERS_PER_SESSION` (default 1000), `CPO_VERSION`/`CPO_COMMIT` (see README → *Environment variables*)
+- **Environment**: `JWT_SECRET` is required and must be at least 32 characters — the app refuses to start without it, with a shorter one, or with the `change-me…` documentation placeholder. Optional: `CONFIG_PATH`, `DATA_DIR`, `DATABASE_PATH`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXY`, `LOGIN_MAX_ATTEMPTS` (default 5, per IP per minute), `LOGIN_MAX_FAILURES` (default 10, per account per 15 minutes), `IP_RETENTION_DAYS` (default 7, 0 = keep), `MAX_ORDERS_PER_SESSION` (default 1000), `CPO_VERSION`/`CPO_COMMIT`, and `CPO_UID`/`CPO_GID` (compose only: the non-root user the container runs as, default 1000) (see README → *Environment variables*)
 
 ## Directory Structure (Expected)
 
