@@ -36,7 +36,11 @@ COPY backend/ ./
 # Ensure storage volume mount-points exist inside the image, and drop pip:
 # nothing is installed at runtime, and the packages pip bundles would otherwise
 # show up in the image's vulnerability scan.
+# Also clear the setuid/setgid bit on the base image's programs (mount, su,
+# passwd, ...): the app runs none of them, and without the bit a flaw in one
+# cannot be used to become root from inside the container.
 RUN python -m pip uninstall -y pip \
+    && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && mkdir -p /app/config /app/data \
     && adduser --disabled-password --gecos "" appuser \
     && chown -R appuser /app/config /app/data

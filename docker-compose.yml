@@ -24,3 +24,12 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
     restart: unless-stopped
+    # Hardening: limits what an attacker could do after getting code to run
+    # inside the container. The app only writes to the two volumes above.
+    read_only: true          # root filesystem; /tmp below stays writable
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL                  # it binds port 8002 as a normal user, needs none
+    security_opt:
+      - no-new-privileges:true
