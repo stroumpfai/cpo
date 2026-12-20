@@ -21,7 +21,7 @@ Three roles:
 | Storage | SQLite (`/app/data/cpo.db`, SQLAlchemy Core + Alembic migrations) |
 | Real-time | Server-Sent Events (SSE) for live order updates |
 | i18n | i18next + react-i18next (`en`, `de-CH`, `fr-CH`, `it-CH`, bundled statically) |
-| Containerization | Single Docker container, Python 3.14-slim |
+| Containerization | Single Docker container, `python:3.14-alpine` (musl; every dependency must ship a musllinux wheel) |
 
 ## Architecture
 
